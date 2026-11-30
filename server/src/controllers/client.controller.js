@@ -444,6 +444,7 @@ async function mintSystemUserSession(client, locationId = null) {
       id: client.id, clientCode: client.clientCode, clientName: client.clientName,
       paymentStatus, allowBillCancellationRefund: client.allowBillCancellationRefund,
       qrPaymentRequired: client.qrPaymentRequired,
+      requireBarcodeReceive: !!client.requireBarcodeReceive,
       ...(await locationInfo(client.id, picked.location)),
     },
   };
@@ -516,7 +517,7 @@ async function updateClient(req, res) {
 
   const {
     clientName, mobile, email, address, salesPerson, marketingPersonPrice, active, allowBillCancellationRefund,
-    qrPaymentRequired, monthlyAmount: monthlyAmountOverride,
+    qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive,
   } = req.body;
 
   let monthlyAmount = client.monthlyAmount;
@@ -548,6 +549,7 @@ async function updateClient(req, res) {
     active: active ?? client.active,
     allowBillCancellationRefund: allowBillCancellationRefund ?? client.allowBillCancellationRefund,
     qrPaymentRequired: qrPaymentRequired ?? client.qrPaymentRequired,
+    requireBarcodeReceive: requireBarcodeReceive ?? client.requireBarcodeReceive,
   });
   return res.json(client);
 }

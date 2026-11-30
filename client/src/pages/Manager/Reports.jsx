@@ -103,10 +103,10 @@ function inr(n) {
 
 // Same stage colours as the Orders / Laboratory screens.
 const STATUS_TONE = {
-  PENDING_COLLECTION: 'amber', COLLECTED: 'sky', RESULT_ENTERED: 'blue', VERIFIED: 'teal', RELEASED: 'green', CANCELLED: 'rose',
+  PENDING_COLLECTION: 'amber', COLLECTED: 'sky', RECEIVED: 'indigo', RESULT_ENTERED: 'blue', VERIFIED: 'teal', RELEASED: 'green', CANCELLED: 'rose',
 };
 const STATUS_LABEL = {
-  PENDING_COLLECTION: 'Pending collection', COLLECTED: 'Collected', RESULT_ENTERED: 'Result entered',
+  PENDING_COLLECTION: 'Pending collection', COLLECTED: 'Collected', RECEIVED: 'Barcode received', RESULT_ENTERED: 'Result entered',
   VERIFIED: 'Verified', RELEASED: 'Released', CANCELLED: 'Cancelled',
 };
 

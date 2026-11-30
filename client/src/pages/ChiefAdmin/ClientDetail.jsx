@@ -95,6 +95,7 @@ export default function ClientDetail() {
       active: clientRes.data.active,
       allowBillCancellationRefund: clientRes.data.allowBillCancellationRefund,
       qrPaymentRequired: clientRes.data.qrPaymentRequired,
+      requireBarcodeReceive: !!clientRes.data.requireBarcodeReceive,
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -458,6 +459,15 @@ export default function ClientDetail() {
             >
               <option value="yes">Required — client self-pays via QR</option>
               <option value="no">Not required — I'll record payments manually</option>
+            </select>
+          </label>
+          <label><span>Barcode Received step (Lab)</span>
+            <select
+              value={form.requireBarcodeReceive ? 'yes' : 'no'}
+              onChange={(e) => setForm((f) => ({ ...f, requireBarcodeReceive: e.target.value === 'yes' }))}
+            >
+              <option value="no">Off — Collection → Result entry</option>
+              <option value="yes">On — Collection → Barcode Received → Result entry</option>
             </select>
           </label>
           <button type="submit">Save Changes</button>

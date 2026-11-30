@@ -128,6 +128,7 @@ async function clientUserLogin(req, res) {
       paymentStatus,
       allowBillCancellationRefund: client.allowBillCancellationRefund,
       qrPaymentRequired: client.qrPaymentRequired,
+      requireBarcodeReceive: !!client.requireBarcodeReceive,
       ...(await locationInfo(client.id, location)),
     },
   });

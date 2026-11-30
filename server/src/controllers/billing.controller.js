@@ -748,15 +748,20 @@ async function getBillingSettings(req, res) {
     allowPostBillingDiscount: client.allowPostBillingDiscount,
     postDiscountAllowedDays: client.postDiscountAllowedDays,
     defaultGstPercent: client.defaultGstPercent,
+    requireBarcodeReceive: client.requireBarcodeReceive,
   });
 }
 
 // PUT /api/billing-settings  (Admin/Manager self-service - no Chief Admin needed)
 async function updateBillingSettings(req, res) {
   const client = await Client.findByPk(req.user.clientId);
-  const { allowBillCancellationRefund, refundAllowedDays, allowPostBillingDiscount, postDiscountAllowedDays, defaultGstPercent } = req.body;
+  const { allowBillCancellationRefund, refundAllowedDays, allowPostBillingDiscount, postDiscountAllowedDays, defaultGstPercent, requireBarcodeReceive } = req.body;
 
   const updates = {};
+  if (requireBarcodeReceive !== undefined) {
+    if (typeof requireBarcodeReceive !== 'boolean') return res.status(400).json({ message: 'requireBarcodeReceive must be true or false' });
+    updates.requireBarcodeReceive = requireBarcodeReceive;
+  }
   if (allowBillCancellationRefund !== undefined) {
     if (typeof allowBillCancellationRefund !== 'boolean') {
       return res.status(400).json({ message: 'allowBillCancellationRefund must be true or false' });

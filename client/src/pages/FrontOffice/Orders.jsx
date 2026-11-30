@@ -300,6 +300,20 @@ export default function Orders() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12 }}>
                   <div>
+                    <strong>Barcode Received step (Laboratory)</strong>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>
+                      {settings.requireBarcodeReceive
+                        ? 'On: Collection → Barcode Received → Result entry → Verify → Release.'
+                        : 'Off: Collection → Result entry → Verify → Release.'}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => toggleSetting('requireBarcodeReceive', 'Barcode Received step')} disabled={settingsSaving}>
+                    {settingsSaving ? 'Saving…' : settings.requireBarcodeReceive ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12 }}>
+                  <div>
                     <strong>Bill Cancellation & Refund</strong>
                     <div style={{ fontSize: 12, color: '#64748b' }}>
                       Currently {settings.allowBillCancellationRefund ? 'enabled' : 'disabled'} for this clinic.
