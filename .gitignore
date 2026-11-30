@@ -9,3 +9,6 @@ _tmp_*
 database/*.sql
 docs/*.pdf
 server/.env*.bak
+
+# Analyzer simulator settings (local API key)
+tools/simulator.local.json

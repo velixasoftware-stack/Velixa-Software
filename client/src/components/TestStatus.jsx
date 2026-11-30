@@ -26,12 +26,14 @@ export function StatusPill({ status }) {
   return <span className={`status-pill ${status}`}><i className="dot" />{testStatusLabel(status)}</span>;
 }
 
-// Colour key, shown once above a list.
-export function StatusLegend() {
+// Colour key, shown once above a list. "Barcode received" is listed only for a
+// lab that uses that step (showReceived) - others keep the usual six.
+export function StatusLegend({ showReceived = false }) {
+  const stages = TEST_STAGES.filter((s) => s.key !== 'RECEIVED' || showReceived);
   return (
     <div className="status-legend">
       <span className="status-legend-title">Test status:</span>
-      {[...TEST_STAGES, { key: 'CANCELLED', label: 'Cancelled' }].map((s) => (
+      {[...stages, { key: 'CANCELLED', label: 'Cancelled' }].map((s) => (
         <span key={s.key} className={`legend-item ${s.key}`}><i className="dot" />{s.label}</span>
       ))}
     </div>

@@ -398,7 +398,7 @@ export default function Laboratory() {
           </button>
         ))}
       </div>
-      <StatusLegend />
+      <StatusLegend showReceived={needReceive} />
       {error && <p className="error-text">{error}</p>}
       {notice && (
         <div className="lab-notice" role="status">

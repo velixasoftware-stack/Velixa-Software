@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Icon } from '../../components/Icons';
 import { StatusLegend, TestStatusSummary, TestStatusDetail } from '../../components/TestStatus';
 import { doctorLabel, patientLabel } from '../../utils/format';
+import AuditTrail from '../../components/AuditTrail';
 
 const REFUND_MODES = ['Cash', 'Card', 'UPI', 'Insurance'];
 
@@ -21,6 +22,7 @@ export default function Orders() {
   const navigate = useNavigate();
   const { auth } = useAuth();
   const canConfigure = auth?.user?.roles?.includes('ADMIN') || auth?.user?.roles?.includes('MANAGER');
+  const [auditBillId, setAuditBillId] = useState(null); // order whose audit trail is open
   const [settings, setSettings] = useState(null); // { allowBillCancellationRefund, refundAllowedDays, allowPostBillingDiscount, postDiscountAllowedDays }
   const [settingsForm, setSettingsForm] = useState({ refundAllowedDays: '0', postDiscountAllowedDays: '0', defaultGstPercent: '0' });
   const [showSettings, setShowSettings] = useState(false);
@@ -221,7 +223,8 @@ export default function Orders() {
           {canConfigure && <button type="button" onClick={() => setShowSettings(true)}>⚙ Settings</button>}
         </div>
       </div>
-      <StatusLegend />
+      <StatusLegend showReceived={!!settings?.requireBarcodeReceive} />
+      {auditBillId && <AuditTrail billId={auditBillId} onClose={() => setAuditBillId(null)} />}
       <table className="orders-table">
         <thead>
           <tr>
@@ -272,6 +275,9 @@ export default function Orders() {
                       <Icon name="percent" size={15} />
                     </button>
                   )}
+                  <button className="icon-btn" title="Audit trail" aria-label="Audit trail" onClick={() => setAuditBillId(b.id)}>
+                    <Icon name="clock" size={15} />
+                  </button>
                   </div>
                 </td>
               </tr>
