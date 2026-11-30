@@ -155,6 +155,9 @@ const Client = sequelize.define('Client', {
   // Lab workflow: a sample must be scanned in on "Barcode Received" after
   // collection, before results can be entered. Off = Collected -> Result entry.
   requireBarcodeReceive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
+  // once - unique across clients (see utils/barcode.js).
+  barcodePrefix: { type: DataTypes.STRING(3), unique: true },
   ...AUDIT_FIELDS,
 }, { tableName: 'client' });
 

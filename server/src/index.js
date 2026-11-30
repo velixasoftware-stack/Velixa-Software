@@ -162,6 +162,8 @@ async function start() {
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "requireBarcodeReceive" BOOLEAN NOT NULL DEFAULT false',
     'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "receivedAt" TIMESTAMPTZ',
     'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "receivedBy" VARCHAR(255)',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "barcodePrefix" VARCHAR(3)',
+    'CREATE UNIQUE INDEX IF NOT EXISTS client_barcode_prefix ON client ("barcodePrefix")',
   ].join(';\n'));
   // The new RECEIVED sample status - its own statement, as Postgres adds an enum
   // value outside a multi-statement batch. IF NOT EXISTS: safe on every boot.

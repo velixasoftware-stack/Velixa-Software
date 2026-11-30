@@ -21,6 +21,7 @@ router.post('/bills', requireRole(ROLES.FRONT_OFFICE), billingCtrl.createBill);
 // and use cancellation/refund without needing Front Office to do it for them.
 router.get('/bills', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.listBills);
 router.get('/bills/:id', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.getBill);
+router.get('/bills/:id/audit', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.getBillAudit);
 router.put('/bills/:billId/items/:itemId/cancel', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.cancelBillItem);
 router.post('/bills/:billId/items', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.addBillItem);
 router.put('/bills/:billId/discount', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.applyPostBillingDiscount);
