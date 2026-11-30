@@ -180,6 +180,44 @@ async function collectSamples(req, res) {
   return res.json({ collected: ids.length });
 }
 
+// POST /api/lab/receive  { barcodes?: [..], sampleIds?: [..] }
+// Barcode Received: the lab scans in collected samples (a scanner types the
+// barcode + Enter). Each one moves COLLECTED -> RECEIVED; anything else is
+// reported back (not found, not collected yet, already received ...).
+async function receiveSamples(req, res) {
+  const { clientId } = req.user;
+  const barcodes = [...new Set((req.body.barcodes || []).map((b) => String(b || '').trim()).filter(Boolean))];
+  const ids = [...new Set((req.body.sampleIds || []).map(Number).filter(Boolean))];
+  if (barcodes.length === 0 && ids.length === 0) return res.status(400).json({ message: 'Scan or enter a barcode' });
+
+  const where = { clientId, ...locationWhere(req) };
+  const or = [];
+  if (barcodes.length) or.push({ barcode: barcodes });
+  if (ids.length) or.push({ id: ids });
+  const samples = await Sample.findAll({
+    where: { ...where, [Op.or]: or },
+    include: [{ model: BillItem, attributes: ['id', 'status'], include: [{ model: TestMaster, attributes: ['testName'] }, { model: Bill, attributes: ['billNo'], include: [{ model: Patient, attributes: ['name'] }] }] }],
+  });
+
+  const now = new Date();
+  const actor = getCurrentActor();
+  const results = [];
+  const toReceive = [];
+  for (const s of samples) {
+    const info = { id: s.id, barcode: s.barcode, testName: s.BillItem?.TestMaster?.testName, billNo: s.BillItem?.Bill?.billNo, patientName: s.BillItem?.Bill?.Patient?.name };
+    if (s.BillItem?.status === 'CANCELLED' || s.status === 'CANCELLED') results.push({ ...info, ok: false, message: 'Test was cancelled' });
+    else if (s.status === 'PENDING_COLLECTION') results.push({ ...info, ok: false, message: 'Not collected yet - collect it first' });
+    else if (s.status !== 'COLLECTED') results.push({ ...info, ok: false, already: true, message: 'Already received' });
+    else { toReceive.push(s.id); results.push({ ...info, ok: true, message: 'Received' }); }
+  }
+  if (toReceive.length) {
+    await Sample.update({ status: 'RECEIVED', receivedAt: now, receivedBy: actor }, { where: { id: toReceive, clientId, status: 'COLLECTED' } });
+  }
+  const found = new Set(samples.map((s) => s.barcode));
+  for (const b of barcodes) if (!found.has(b)) results.push({ barcode: b, ok: false, message: 'No sample with this barcode' });
+  return res.json({ received: toReceive.length, results });
+}
+
 // Parameters are optional at result entry - one left blank has no value to
 // print, compare or share, so it is skipped everywhere a result is read back.
 function hasValue(r) {
@@ -213,10 +251,32 @@ async function enterResults(req, res) {
     include: [Report, { model: BillItem, include: [{ model: Bill, include: [Patient] }] }],
   });
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
-  if (!['COLLECTED', 'RESULT_ENTERED', 'VERIFIED'].includes(sample.status)) {
-    return res.status(400).json({ message: 'Sample must be collected before entering results' });
+  // A client using the Barcode Received step enters results only once the
+  // sample was received at the lab; otherwise straight after collection.
+  const { requireBarcodeReceive } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive'] }) || {};
+  const allowed = requireBarcodeReceive
+    ? ['RECEIVED', 'RESULT_ENTERED', 'VERIFIED']
+    : ['COLLECTED', 'RECEIVED', 'RESULT_ENTERED', 'VERIFIED'];
+  if (!allowed.includes(sample.status)) {
+    return res.status(400).json({
+      message: requireBarcodeReceive && sample.status === 'COLLECTED'
+        ? 'Receive this sample\'s barcode first (Barcode Received), then enter results'
+        : 'Sample must be collected before entering results',
+    });
   }
 
+  await saveSampleResults(sample, clientId, results, { remarks, remarksBig });
+  return res.json({ message: 'Results saved' });
+}
+
+/**
+ * Saves result values on a sample and moves it to RESULT_ENTERED (its report
+ * back to PENDING) - shared by manual result entry and the analyzer interface,
+ * so both apply this clinic's normal ranges and abnormal flags the same way.
+ * sample must include Report and BillItem > Bill > Patient.
+ * results: [{ parameterId, value }]; extraUpdate: more Sample fields to set.
+ */
+async function saveSampleResults(sample, clientId, results, { remarks, remarksBig, extraUpdate = {} } = {}) {
   const patient = sample.BillItem?.Bill?.Patient;
 
   // All parameters, their ranges and the existing results in a handful of
@@ -247,7 +307,7 @@ async function enterResults(req, res) {
     }
     if (toCreate.length) await Result.bulkCreate(toCreate, { transaction });
 
-    const update = { status: 'RESULT_ENTERED', resultEnteredAt: new Date(), resultEnteredBy: getCurrentActor() };
+    const update = { ...extraUpdate, status: 'RESULT_ENTERED', resultEnteredAt: new Date(), resultEnteredBy: getCurrentActor() };
     if (remarks !== undefined) {
       update.remarks = remarks?.toString().trim() || null;
       update.remarksBig = !!remarksBig;
@@ -257,7 +317,6 @@ async function enterResults(req, res) {
       await sample.Report.update({ status: 'PENDING', verifiedAt: null }, { transaction });
     }
   });
-  return res.json({ message: 'Results saved' });
 }
 
 // POST /api/lab/samples/:id/verify
@@ -891,7 +950,8 @@ async function getBillTrendReport(req, res) {
 }
 
 module.exports = {
-  listSamples, getSample, collectSample, collectSamples, enterResults, verifySample, releaseSample, revokeReport, revokeReports, getBillReport, getPublicReport, getBillTrendReport, shareReport,
+  listSamples, getSample, collectSample, collectSamples, receiveSamples, enterResults, verifySample, releaseSample, revokeReport, revokeReports, getBillReport, getPublicReport, getBillTrendReport, shareReport,
   getPreviousResults, getPendingTests,
   getPublicReportPdf, buildBillReport,
+  saveSampleResults,
 };

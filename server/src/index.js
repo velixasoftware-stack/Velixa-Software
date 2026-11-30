@@ -158,7 +158,14 @@ async function start() {
     'CREATE INDEX IF NOT EXISTS parameter_master_test_id ON parameter_master ("testId")',
     'CREATE INDEX IF NOT EXISTS parameter_normal_range_parameter_id ON parameter_normal_range ("parameterId")',
     'CREATE INDEX IF NOT EXISTS patient_client_id ON patient ("clientId")',
+    // Barcode Received step (per client) - see Client.requireBarcodeReceive.
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "requireBarcodeReceive" BOOLEAN NOT NULL DEFAULT false',
+    'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "receivedAt" TIMESTAMPTZ',
+    'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "receivedBy" VARCHAR(255)',
   ].join(';\n'));
+  // The new RECEIVED sample status - its own statement, as Postgres adds an enum
+  // value outside a multi-statement batch. IF NOT EXISTS: safe on every boot.
+  await sequelize.query('ALTER TYPE "enum_sample_status" ADD VALUE IF NOT EXISTS \'RECEIVED\' AFTER \'COLLECTED\'');
   // Every Chief Admin role (e.g. MARKETING_LEAD, added later) must exist as a Role row to be assignable.
   for (const name of ALL_CHIEF_ADMIN_ROLES) await Role.findOrCreate({ where: { name } }); // eslint-disable-line no-await-in-loop
   await ensureFirstChiefAdmin();

@@ -152,6 +152,9 @@ const Client = sequelize.define('Client', {
   // still override per bill). 0 (the default) means this clinic doesn't
   // charge GST at all - most diagnostic labs are tax-exempt, so this is opt-in.
   defaultGstPercent: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
+  // Lab workflow: a sample must be scanned in on "Barcode Received" after
+  // collection, before results can be entered. Off = Collected -> Result entry.
+  requireBarcodeReceive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   ...AUDIT_FIELDS,
 }, { tableName: 'client' });
 
@@ -646,6 +649,61 @@ const NotificationLog = sequelize.define('NotificationLog', {
   ...AUDIT_FIELDS,
 }, { tableName: 'notification_log', indexes: [{ fields: ['clientId', 'createdAt'] }] });
 
+// ===== LAB INTEGRATION: analyzer interface + barcode labels ==================
+// Per client, set by Chief Admin / Marketing Lead (Lab Integration screen).
+// The lab's middleware (Mirth Connect etc.) authenticates with an API key
+// (only its SHA-256 hash is stored) to pull orders and post results.
+// labels: QZ Tray raw printing (ZPL for Zebra / TSPL for TSC) at collection:
+//   { enabled, printerName, language, widthMm, heightMm, dpi, copies, autoPrint, fields: {...} }
+const LabIntegrationConfig = sequelize.define('LabIntegrationConfig', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  clientId: { type: DataTypes.INTEGER, allowNull: false, unique: true },
+  interfaceEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  apiKeyHash: { type: DataTypes.STRING },
+  apiKeyHint: { type: DataTypes.STRING }, // last 4 characters, to recognise the key
+  apiKeyCreatedAt: { type: DataTypes.DATE },
+  lastContactAt: { type: DataTypes.DATE }, // last time the middleware called in
+  labels: { type: DataTypes.JSON, allowNull: false, defaultValue: {} },
+  ...AUDIT_FIELDS,
+}, { tableName: 'lab_integration_config' });
+
+// An analyzer connected through the middleware (e.g. "Sysmex XN-350").
+// code: how the middleware names it in API calls (e.g. "XN350").
+const LabInstrument = sequelize.define('LabInstrument', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  clientId: { type: DataTypes.INTEGER, allowNull: false },
+  name: { type: DataTypes.STRING, allowNull: false },
+  code: { type: DataTypes.STRING, allowNull: false },
+  protocol: { type: DataTypes.STRING, allowNull: false, defaultValue: 'ASTM' }, // ASTM | HL7 - what the analyzer speaks to the middleware
+  connection: { type: DataTypes.STRING }, // free text, e.g. "RS-232 COM3" / "TCP 192.168.1.20:5000"
+  active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  ...AUDIT_FIELDS,
+}, { tableName: 'lab_instrument', indexes: [{ unique: true, fields: ['clientId', 'code'] }] });
+
+// LIMS <-> analyzer code mapping for one instrument: a test (order code) or a
+// parameter (result code), e.g. CBC -> "CBC", Hemoglobin -> "HGB".
+const LabInstrumentCode = sequelize.define('LabInstrumentCode', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  instrumentId: { type: DataTypes.INTEGER, allowNull: false },
+  kind: { type: DataTypes.STRING, allowNull: false }, // TEST | PARAMETER
+  testId: { type: DataTypes.INTEGER },
+  parameterId: { type: DataTypes.INTEGER },
+  analyzerCode: { type: DataTypes.STRING, allowNull: false },
+  ...AUDIT_FIELDS,
+}, { tableName: 'lab_instrument_code', indexes: [{ fields: ['instrumentId'] }] });
+
+// Every order sent to / result received from the middleware.
+const LabInterfaceLog = sequelize.define('LabInterfaceLog', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  clientId: { type: DataTypes.INTEGER, allowNull: false },
+  instrumentCode: { type: DataTypes.STRING },
+  direction: { type: DataTypes.STRING, allowNull: false }, // ORDER_OUT | RESULT_IN
+  barcode: { type: DataTypes.STRING },
+  status: { type: DataTypes.STRING, allowNull: false }, // OK | PARTIAL | REJECTED | ERROR
+  detail: { type: DataTypes.TEXT },
+  ...AUDIT_FIELDS,
+}, { tableName: 'lab_interface_log', indexes: [{ fields: ['clientId', 'createdAt'] }] });
+
 // ===== REFERRAL DOCTOR COMMISSION ===========================================
 // A clinic's commission for a referral doctor: testId null = the doctor's
 // default for every test, set = that test's own rate (overrides the default).
@@ -800,13 +858,17 @@ const Sample = sequelize.define('Sample', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   barcode: { type: DataTypes.STRING, unique: true, allowNull: false },
   status: {
-    type: DataTypes.ENUM('PENDING_COLLECTION', 'COLLECTED', 'RESULT_ENTERED', 'VERIFIED', 'RELEASED', 'CANCELLED'),
+    // RECEIVED: the barcode was scanned in at the lab (Barcode Received) - only
+    // for clients with requireBarcodeReceive; others go COLLECTED -> RESULT_ENTERED.
+    type: DataTypes.ENUM('PENDING_COLLECTION', 'COLLECTED', 'RECEIVED', 'RESULT_ENTERED', 'VERIFIED', 'RELEASED', 'CANCELLED'),
     allowNull: false,
     defaultValue: 'PENDING_COLLECTION',
   },
   collectedAt: { type: DataTypes.DATE },
   // Audit trail of the lab steps (who + when), shown on Reports > Lab Details.
   collectedBy: { type: DataTypes.STRING },
+  receivedAt: { type: DataTypes.DATE },
+  receivedBy: { type: DataTypes.STRING },
   resultEnteredAt: { type: DataTypes.DATE },
   resultEnteredBy: { type: DataTypes.STRING },
   // Optional per-test remarks printed on the report under "Remarks".
@@ -1149,6 +1211,10 @@ module.exports = {
   CommissionStatementLine,
   ClientNotificationConfig,
   NotificationLog,
+  LabIntegrationConfig,
+  LabInstrument,
+  LabInstrumentCode,
+  LabInterfaceLog,
   Payor,
   PayorTestPrice,
   PayorInvoice,

@@ -16,6 +16,7 @@ import ClientSetupCopy from './pages/ChiefAdmin/ClientSetupCopy';
 import RemovedParameters from './pages/ChiefAdmin/RemovedParameters';
 import SalesRoleScreens from './pages/ChiefAdmin/SalesRoleScreens';
 import ClientMessaging from './pages/ChiefAdmin/ClientMessaging';
+import LabIntegration from './pages/ChiefAdmin/LabIntegration';
 import ClientDataReset from './pages/ChiefAdmin/ClientDataReset';
 import PublicReport from './pages/PublicReport';
 import ChiefAdminTickets from './pages/ChiefAdmin/Tickets';
@@ -40,6 +41,7 @@ import Reports from './pages/Manager/Reports';
 import ReportBranding from './pages/Manager/ReportBranding';
 import PayorInvoices from './pages/Manager/PayorInvoices';
 import DoctorCommission from './pages/Manager/DoctorCommission';
+import BarcodeReceive from './pages/Lab/BarcodeReceive';
 import PayorInvoiceView from './pages/Manager/PayorInvoiceView';
 import TestParameters from './pages/Manager/TestParameters';
 
@@ -69,6 +71,7 @@ export default function App() {
         <Route path="users" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN', 'MARKETING', 'MARKETING_LEAD']}><ChiefAdminUsers /></ProtectedRoute>} />
         <Route path="sales-role-screens" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN']}><SalesRoleScreens /></ProtectedRoute>} />
         <Route path="client-messaging" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN']}><ClientMessaging /></ProtectedRoute>} />
+        <Route path="lab-integration" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN', 'MARKETING_LEAD']}><LabIntegration /></ProtectedRoute>} />
         <Route path="tickets" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN', 'MARKETING', 'MARKETING_LEAD']}><ChiefAdminTickets /></ProtectedRoute>} />
         <Route path="integrations" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN', 'MARKETING', 'MARKETING_LEAD']}><Integrations /></ProtectedRoute>} />
         <Route path="sales-dashboard" element={<ProtectedRoute type="CHIEF_ADMIN" roles={['ADMIN', 'MARKETING', 'MARKETING_LEAD']}><SalesDashboard /></ProtectedRoute>} />
@@ -91,6 +94,7 @@ export default function App() {
         <Route path="orders/:billId/edit" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE', 'MANAGER']}><EditOrder /></ProtectedRoute>} />
         <Route path="billing/print/:billId" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE', 'MANAGER']}><BillPrint /></ProtectedRoute>} />
         <Route path="lab" element={<ProtectedRoute type="CLIENT_USER" roles={['LAB_USER']}><Laboratory /></ProtectedRoute>} />
+        <Route path="barcode-receive" element={<ProtectedRoute type="CLIENT_USER" roles={['LAB_USER']}><BarcodeReceive /></ProtectedRoute>} />
         <Route path="pending-tests" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE', 'LAB_USER', 'MANAGER']}><PendingTests /></ProtectedRoute>} />
         <Route path="report/:billId" element={<ProtectedRoute type="CLIENT_USER" roles={['LAB_USER', 'FRONT_OFFICE', 'MANAGER']}><LabReport /></ProtectedRoute>} />
         <Route path="reports" element={<ProtectedRoute type="CLIENT_USER" roles={['MANAGER']}><Reports /></ProtectedRoute>} />

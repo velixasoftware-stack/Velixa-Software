@@ -11,6 +11,8 @@ router.get('/samples', labCtrl.listSamples);
 router.get('/samples/:id', labCtrl.getSample);
 router.post('/samples/:id/collect', labCtrl.collectSample);
 router.post('/bills/:billId/collect', labCtrl.collectSamples);
+router.post('/receive', labCtrl.receiveSamples);
+router.get('/label-config', require('../controllers/labIntegration.controller').labelConfigForLab);
 router.post('/samples/:id/results', labCtrl.enterResults);
 router.post('/samples/:id/verify', labCtrl.verifySample);
 router.post('/samples/:id/release', labCtrl.releaseSample);

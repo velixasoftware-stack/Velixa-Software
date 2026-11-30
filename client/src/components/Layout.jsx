@@ -13,6 +13,7 @@ export const SCREEN_CATALOG = [
   { key: 'billing', to: '/app/billing', label: 'Patient & Billing', icon: 'billing', group: 'Front Office' },
   { key: 'orders', to: '/app/orders', label: 'Orders', icon: 'orders', group: 'Front Office' },
   { key: 'lab', to: '/app/lab', label: 'Laboratory', icon: 'lab', group: 'Laboratory' },
+  { key: 'barcode-receive', to: '/app/barcode-receive', label: 'Barcode Received', icon: 'lab', group: 'Laboratory' },
   { key: 'pending-tests', to: '/app/pending-tests', label: 'Pending Lab Tests', icon: 'clock', group: 'Laboratory' },
   { key: 'reports', to: '/app/reports', label: 'Reports', icon: 'reports', group: 'Manager' },
   { key: 'report-branding', to: '/app/report-branding', label: 'Report Branding', icon: 'branding', group: 'Manager' },
@@ -97,7 +98,7 @@ function SidebarBrand({ title, subtitle }) {
 // before access became configurable, so nothing regresses.
 export const DEFAULT_ROLE_SCREENS = {
   FRONT_OFFICE: ['billing', 'orders', 'pending-tests'],
-  LAB_USER: ['lab', 'pending-tests'],
+  LAB_USER: ['lab', 'pending-tests', 'barcode-receive'],
   MANAGER: ['reports', 'tickets', 'report-branding', 'payor-invoices', 'test-parameters', 'orders', 'pending-tests', 'doctor-commission'],
   MASTER_MANAGER: ['masters', 'payors'],
 };
@@ -145,6 +146,7 @@ export function ChiefAdminLayout() {
               <NavLink to="/chief-admin/tickets"><Icon name="tickets" size={17} /><span>Tickets</span></NavLink>
               <NavLink to="/chief-admin/integrations"><Icon name="plug" size={17} /><span>Integrations</span></NavLink>
               <NavLink to="/chief-admin/client-messaging"><Icon name="plug" size={17} /><span>Client Messaging</span></NavLink>
+              <NavLink to="/chief-admin/lab-integration"><Icon name="lab" size={17} /><span>Lab Integration</span></NavLink>
               <NavLink to="/chief-admin/sales-dashboard"><Icon name="reports" size={17} /><span>Sales Dashboard</span></NavLink>
               <NavLink to="/chief-admin/role-screen-defaults"><Icon name="branding" size={17} /><span>Role Screen Defaults</span></NavLink>
               <NavLink to="/chief-admin/sales-role-screens"><Icon name="branding" size={17} /><span>Sales Role Screens</span></NavLink>
@@ -153,7 +155,7 @@ export function ChiefAdminLayout() {
           )}
           {/* MARKETING / MARKETING LEAD: their own clients only, and only the
               screens ADMIN gave their role (Sales Role Screens). */}
-          {isSales && salesScreens.length > 0 && (
+          {isSales && (salesScreens.length > 0 || roles.includes('MARKETING_LEAD')) && (
             <div className="nav-group nav-group-administration">
               <div className="nav-group-label">Sales</div>
               {hasScreen('create-client') && <NavLink to="/chief-admin/clients/new"><Icon name="building" size={17} /><span>Create Client</span></NavLink>}
@@ -170,6 +172,8 @@ export function ChiefAdminLayout() {
               {hasScreen('sales-dashboard') && <NavLink to="/chief-admin/sales-dashboard"><Icon name="reports" size={17} /><span>Sales Dashboard</span></NavLink>}
               {hasScreen('role-screen-defaults') && <NavLink to="/chief-admin/role-screen-defaults"><Icon name="branding" size={17} /><span>Role Screen Defaults</span></NavLink>}
               {hasScreen('announcements') && <NavLink to="/chief-admin/announcements"><Icon name="sparkle" size={17} /><span>Login Captions</span></NavLink>}
+              {/* Analyzer interface + barcode labels: Marketing Lead only (and Admin above). */}
+              {roles.includes('MARKETING_LEAD') && <NavLink to="/chief-admin/lab-integration"><Icon name="lab" size={17} /><span>Lab Integration</span></NavLink>}
             </div>
           )}
           <div className="nav-group-label">Account</div>
@@ -206,11 +210,14 @@ export function AppLayout() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [roleScreens, setRoleScreens] = useState(DEFAULT_ROLE_SCREENS);
+  // Barcode Received is in the menu only for a lab that uses that step.
+  const [needReceive, setNeedReceive] = useState(!!auth?.client?.requireBarcodeReceive);
   const roles = auth?.user?.roles || [];
-  const links = getNavLinks(roles, roleScreens);
+  const links = getNavLinks(roles, roleScreens).filter((l) => l.key !== 'barcode-receive' || needReceive);
 
   useEffect(() => {
     api.get('/role-screens/effective').then((r) => setRoleScreens(r.data)).catch(() => {});
+    api.get('/billing-settings').then((r) => setNeedReceive(!!r.data.requireBarcodeReceive)).catch(() => {});
   }, []);
 
   return (
