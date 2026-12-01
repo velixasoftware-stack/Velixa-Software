@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { isMobileApp } from '../utils/nativeApp';
 
 function IconUser() {
   return (
@@ -288,6 +289,14 @@ export default function Login({ variant = 'client' }) {
               ? <Link to="/">&larr; Back to client login</Link>
               : <Link to="/chief-admin/login">Chief Admin login &rarr;</Link>}
           </div>
+          {/* The Android app (Flutter) - not shown inside the app itself. */}
+          {!isMobileApp() && (
+            <div style={{ textAlign: 'center', marginTop: 10 }}>
+              <a href={`${api.defaults.baseURL}/app/android`} style={{ fontSize: 12.5, color: '#0f766e', textDecoration: 'none' }}>
+                📱 Download Android app
+              </a>
+            </div>
+          )}
         </div>
         <p className="login-powered-by">Powered by Velixa Software Solutions Pvt Ltd</p>
       </div>

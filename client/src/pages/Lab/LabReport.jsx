@@ -519,6 +519,18 @@ export default function LabReport({ publicToken } = {}) {
 
   const pages = useMemo(() => (heights ? paginate(units, heights) : [units]), [units, heights]);
 
+  // Phones: the A4 pages shrink to the screen width (like a PDF viewer) instead
+  // of being cut off - CSS reads --report-zoom (screen only, never print).
+  useEffect(() => {
+    const fit = () => {
+      const a4 = 794; // 210 mm in CSS pixels
+      document.documentElement.style.setProperty('--report-zoom', String(Math.min(1, (window.innerWidth - 20) / a4)));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+
   if (error) return <div className="card"><p className="error-text">{error}</p></div>;
   if (!report) return <p>Loading…</p>;
 

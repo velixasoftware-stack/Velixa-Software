@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../../api/client';
+import { isMobileApp, scanBarcodeInApp } from '../../utils/nativeApp';
 
 /**
  * Barcode Received (clients using the receive step): scan each collected
@@ -90,6 +91,13 @@ export default function BarcodeReceive() {
             disabled={busy && !scan}
           />
           <button type="submit" disabled={busy || !scan.trim()}>Receive</button>
+          {/* Mobile app: scan the tube with the phone camera. */}
+          {isMobileApp() && (
+            <button type="button" className="secondary" disabled={busy} onClick={async () => {
+              const code = (await scanBarcodeInApp().catch(() => '')).trim();
+              if (code) receive({ barcodes: [code] });
+            }}>📷 Scan</button>
+          )}
         </form>
         {log.length > 0 && (
           <div style={{ marginTop: 12 }}>
