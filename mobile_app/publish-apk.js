@@ -22,7 +22,12 @@ const APK = path.join(__dirname, 'build', 'app', 'outputs', 'flutter-apk', 'app-
 (async () => {
   if (!fs.existsSync(APK)) throw new Error(`No APK at ${APK} - run "flutter build apk --release" first`);
   const data = fs.readFileSync(APK);
-  await StoredFile.upsert({ path: 'app/VelixaLIMS.apk', contentType: 'application/vnd.android.package-archive', data });
+  // A ~60 MB upload outlasts Supabase's default statement timeout - lift it
+  // for this one transaction only.
+  await sequelize.transaction(async (transaction) => {
+    await sequelize.query("SET LOCAL statement_timeout = '15min'", { transaction });
+    await StoredFile.upsert({ path: 'app/VelixaLIMS.apk', contentType: 'application/vnd.android.package-archive', data }, { transaction });
+  });
   console.log(`Published ${(data.length / 1048576).toFixed(1)} MB to the ${live ? 'LIVE' : 'LOCAL'} database - the login page link now serves it.`);
   await sequelize.close();
 })().catch((e) => { console.error('Publish failed:', e.message); process.exit(1); });

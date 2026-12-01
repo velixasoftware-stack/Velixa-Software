@@ -292,7 +292,7 @@ export default function Login({ variant = 'client' }) {
           {/* The Android app (Flutter) - not shown inside the app itself. */}
           {!isMobileApp() && (
             <div style={{ textAlign: 'center', marginTop: 10 }}>
-              <a href={`${api.defaults.baseURL}/app/android`} style={{ fontSize: 12.5, color: '#0f766e', textDecoration: 'none' }}>
+              <a href="/downloads/VelixaLIMS.apk" download="VelixaLIMS.apk" style={{ fontSize: 12.5, color: '#0f766e', textDecoration: 'none' }}>
                 📱 Download Android app
               </a>
             </div>

@@ -15,7 +15,8 @@ let cached = null; // { stamp, data }
 
 router.get('/android', publicReportLimiter, async (req, res) => {
   const meta = await StoredFile.findOne({ where: { path: APK_PATH }, attributes: ['id', 'updatedAt'] });
-  if (!meta) return res.status(404).send('The Android app is not available yet.');
+  // Normally the APK ships with the website (client/public/downloads).
+  if (!meta) return res.redirect('/downloads/VelixaLIMS.apk');
   const stamp = new Date(meta.updatedAt).getTime();
   if (!cached || cached.stamp !== stamp) {
     const file = await StoredFile.findByPk(meta.id, { attributes: ['data'] });
