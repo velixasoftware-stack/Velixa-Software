@@ -8,13 +8,24 @@ const { publicReportLimiter } = require('../middleware/rateLimit');
 // without redeploying the website.
 const APK_PATH = 'app/VelixaLIMS.apk';
 
+// The APK is large (~60 MB): keep one copy in memory and reload it only when a
+// new version is published (updatedAt changes), instead of pulling it from the
+// database on every download.
+let cached = null; // { stamp, data }
+
 router.get('/android', publicReportLimiter, async (req, res) => {
-  const file = await StoredFile.findOne({ where: { path: APK_PATH } });
-  if (!file) return res.status(404).send('The Android app is not available yet.');
+  const meta = await StoredFile.findOne({ where: { path: APK_PATH }, attributes: ['id', 'updatedAt'] });
+  if (!meta) return res.status(404).send('The Android app is not available yet.');
+  const stamp = new Date(meta.updatedAt).getTime();
+  if (!cached || cached.stamp !== stamp) {
+    const file = await StoredFile.findByPk(meta.id, { attributes: ['data'] });
+    cached = { stamp, data: file.data };
+  }
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.setHeader('Content-Disposition', 'attachment; filename="VelixaLIMS.apk"');
+  res.setHeader('Content-Length', cached.data.length);
   res.setHeader('Cache-Control', 'no-cache');
-  return res.send(file.data);
+  return res.end(cached.data);
 });
 
 module.exports = { router, APK_PATH };
