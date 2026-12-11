@@ -16,8 +16,11 @@ async function generateUmr(clientId) {
 }
 
 /**
- * Finds an existing patient by UMR or mobile number for this client, or
- * registers a new one (with a freshly generated UMR) if none matches.
+ * Finds an existing patient by UMR, or by mobile number AND name, for this
+ * client - or registers a new one (with a freshly generated UMR) if none
+ * matches. One mobile number can belong to several patients (a family
+ * sharing a phone), each with their own UMR, so a mobile alone never picks
+ * a patient: a different name on the same mobile is a new patient.
  * Shared by the standalone patient-registration endpoint and by billing,
  * so a patient is only ever registered once no matter which screen is used.
  */
@@ -29,9 +32,11 @@ async function findOrCreatePatient(clientId, { umr, title, name, age, ageUnit, g
     const byUmr = await Patient.findOne({ where: { clientId, umr } });
     if (byUmr) return byUmr;
   }
-  if (mobile) {
-    const byMobile = await Patient.findOne({ where: { clientId, mobile } });
-    if (byMobile) return byMobile;
+  if (mobile && name && name.trim()) {
+    const byMobile = await Patient.findAll({ where: { clientId, mobile } });
+    const key = name.trim().replace(/\s+/g, ' ').toLowerCase();
+    const same = byMobile.find((p) => String(p.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === key);
+    if (same) return same;
   }
   if (!name) throw new Error('Patient name is required to register a new patient');
   if (age === undefined || age === null || age === '' || Number.isNaN(Number(age)) || Number(age) < 0) {
@@ -79,10 +84,6 @@ async function updatePatient(req, res) {
   if (mobile && mobile.length > 10) {
     return res.status(400).json({ message: 'Mobile number cannot be more than 10 digits' });
   }
-  if (mobile) {
-    const clash = await Patient.findOne({ where: { clientId, mobile, id: { [Op.ne]: patient.id } } });
-    if (clash) return res.status(409).json({ message: `This mobile number already belongs to another patient (${clash.name}, ${clash.umr})` });
-  }
 
   await patient.update({
     title: title || null,
@@ -109,9 +110,15 @@ async function listPatients(req, res) {
 }
 
 // GET /api/patients/lookup?umr=...  or  ?mobile=...
+// With all=1 and a mobile, returns every patient on that mobile (oldest
+// first) as an array - one phone can be shared by several patients.
 async function lookupPatient(req, res) {
   const { clientId } = req.user;
-  const { umr, mobile } = req.query;
+  const { umr, mobile, all } = req.query;
+  if (!umr && mobile && all) {
+    const patients = await Patient.findAll({ where: { clientId, mobile }, order: [['createdAt', 'ASC']] });
+    return res.json(patients);
+  }
   if (!umr && !mobile) return res.status(400).json({ message: 'Provide umr or mobile to look up' });
 
   const where = { clientId };

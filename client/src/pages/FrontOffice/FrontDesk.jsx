@@ -32,6 +32,9 @@ export default function FrontDesk() {
   const [patient, setPatient] = useState(null); // found existing patient
   const [patientForm, setPatientForm] = useState(blankPatientForm());
   const [searchMessage, setSearchMessage] = useState('');
+  // Every patient registered on the searched mobile - one phone can be shared
+  // by several patients (family members), each with their own UMR.
+  const [mobileMatches, setMobileMatches] = useState([]);
 
   const [selectedTests, setSelectedTests] = useState([]);
   const [packages, setPackages] = useState([]);
@@ -94,14 +97,23 @@ export default function FrontDesk() {
     setError('');
     setSearchMessage('');
     if (!searchValue.trim()) return;
+    setMobileMatches([]);
     const isUmr = /^umr/i.test(searchValue.trim());
-    const params = isUmr ? { umr: searchValue.trim() } : { mobile: searchValue.trim() };
     try {
-      const { data } = await api.get('/patients/lookup', { params });
-      setPatient(data);
-      setPatientForm({ title: data.title || '', name: data.name, age: data.age || '', ageUnit: data.ageUnit || 'Years', gender: data.gender || 'Male', mobile: data.mobile || '', email: data.email || '', address: data.address || '' });
-      setVisitAddress(data.address || '');
-      setSearchMessage(`Existing patient found — ${data.umr}`);
+      if (isUmr) {
+        const { data } = await api.get('/patients/lookup', { params: { umr: searchValue.trim() } });
+        pickPatient(data);
+        return;
+      }
+      const mobile = searchValue.trim();
+      const { data } = await api.get('/patients/lookup', { params: { mobile, all: 1 } });
+      setMobileMatches(data);
+      if (data.length === 1) pickPatient(data[0]);
+      else if (data.length > 1) {
+        newPatientOnMobile(mobile, `${data.length} patients use this mobile — pick one below, or enter details to register a new patient.`);
+      } else {
+        newPatientOnMobile(mobile, 'No existing patient found — enter details below to register.');
+      }
     } catch (err) {
       setPatient(null);
       setPatientForm({ ...blankPatientForm(), mobile: isUmr ? '' : searchValue.trim().replace(/\D/g, '').slice(0, 10) });
@@ -109,11 +121,27 @@ export default function FrontDesk() {
     }
   }
 
+  function pickPatient(data) {
+    setPatient(data);
+    setPatientForm({ title: data.title || '', name: data.name, age: data.age || '', ageUnit: data.ageUnit || 'Years', gender: data.gender || 'Male', mobile: data.mobile || '', email: data.email || '', address: data.address || '' });
+    setVisitAddress(data.address || '');
+    setSearchMessage(`Existing patient found — ${data.umr}`);
+  }
+
+  // A new patient (new UMR) on a mobile that may already be in use.
+  function newPatientOnMobile(mobile, message) {
+    setPatient(null);
+    setPatientForm({ ...blankPatientForm(), mobile: String(mobile || '').replace(/\D/g, '').slice(0, 10) });
+    setVisitAddress('');
+    setSearchMessage(message);
+  }
+
   function resetPatient() {
     setPatient(null);
     setPatientForm(blankPatientForm());
     setSearchValue('');
     setSearchMessage('');
+    setMobileMatches([]);
   }
 
   function handleBillingTypeChange(type) {
@@ -356,6 +384,27 @@ export default function FrontDesk() {
           {(patient || searchMessage) && <button type="button" className="secondary fd-search-btn" onClick={resetPatient}>Clear</button>}
         </form>
         {searchMessage && <p className="fd-search-msg" style={{ color: patient ? '#166534' : '#854d0e' }}>{searchMessage}</p>}
+        {mobileMatches.length > 0 && (
+          <div className="fd-mobile-matches">
+            {mobileMatches.length > 1 && mobileMatches.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={patient?.id === p.id ? '' : 'secondary'}
+                onClick={() => pickPatient(p)}
+              >
+                {p.title ? `${p.title} ` : ''}{p.name} · {p.age ?? '—'} {p.ageUnit || 'Years'} / {p.gender || '—'} · {p.umr}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={patient ? 'secondary' : ''}
+              onClick={() => newPatientOnMobile(mobileMatches[0].mobile, 'New patient on this mobile — enter details below; a new UMR is created on billing.')}
+            >
+              + New Patient on this Mobile
+            </button>
+          </div>
+        )}
 
         <div className="form-grid fd-patient-grid">
           <label><span>Mobile No *</span>

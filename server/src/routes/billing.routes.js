@@ -28,6 +28,7 @@ router.get('/bills', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl
 router.get('/bills/:id', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.getBill);
 router.get('/bills/:id/audit', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.getBillAudit);
 router.put('/bills/:billId/items/:itemId/cancel', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.cancelBillItem);
+router.put('/bills/:billId/cancel-items', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.cancelBillItems);
 router.post('/bills/:billId/items', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.addBillItem);
 router.put('/bills/:billId/discount', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.applyPostBillingDiscount);
 router.put('/bills/:billId/discounts/:discountId/cancel', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), billingCtrl.cancelPostBillingDiscount);

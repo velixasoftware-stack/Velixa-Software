@@ -38,8 +38,9 @@ export default function Orders() {
   const [fromDate, setFromDate] = useState(() => daysAgoISO(7));
   const [toDate, setToDate] = useState(() => todayISO());
   const [refundBill, setRefundBill] = useState(null); // the bill row being cancelled/refunded
-  const [refundItem, setRefundItem] = useState(null); // which test within that bill
-  const [refundForm, setRefundForm] = useState({ amount: '', mode: 'Cash', reason: '' });
+  const [refundPick, setRefundPick] = useState(() => new Set()); // ids of the tests ticked for cancellation
+  const [refundConfirm, setRefundConfirm] = useState(false); // showing the refund mode/reason step
+  const [refundForm, setRefundForm] = useState({ mode: 'Cash', reason: '' });
   const [refundError, setRefundError] = useState('');
   const [refundSaving, setRefundSaving] = useState(false);
 
@@ -187,29 +188,54 @@ export default function Orders() {
 
   function openRefundModal(bill) {
     setRefundBill(bill);
-    setRefundItem(null);
+    setRefundPick(new Set());
+    setRefundConfirm(false);
     setRefundError('');
   }
 
-  // The refund is fixed by the server: the test's amount after its share of
-  // the bill discount (item.maxRefund) - not its list price, and not editable.
-  function startRefundFor(item) {
-    setRefundItem(item);
-    setRefundForm({ amount: String(item.maxRefund ?? 0), mode: 'Cash', reason: '' });
-    setRefundError('');
+  // Tests that can still be cancelled: active, report not yet released.
+  const cancellableTests = (refundBill?.tests || []).filter((t) => t.itemStatus !== 'CANCELLED' && t.status !== 'RELEASED');
+  const allPicked = cancellableTests.length > 0 && cancellableTests.every((t) => refundPick.has(t.id));
+  function toggleRefundPick(id) {
+    setRefundPick((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+    setRefundConfirm(false);
   }
+  function toggleRefundAll() {
+    setRefundPick(allPicked ? new Set() : new Set(cancellableTests.map((t) => t.id)));
+    setRefundConfirm(false);
+  }
+  // The refund for the ticked tests, worked out as the server does (it
+  // decides the real amounts): in bill order, each test's amount after its
+  // share of the bill discount first clears what's still due, the rest is
+  // refunded - never more than was actually collected.
+  const refundPlan = (() => {
+    if (!refundBill) return { total: 0, fromDue: 0 };
+    let due = Number(refundBill.dueAmount) || 0;
+    let paid = Number(refundBill.paidAmount) || 0;
+    let total = 0; let fromDueTotal = 0;
+    const r2 = (n) => Math.round(n * 100) / 100;
+    [...refundBill.tests].sort((a, b) => a.id - b.id).filter((t) => refundPick.has(t.id)).forEach((t) => {
+      const remaining = Math.max(0, Number(t.charge || 0) - Number(t.refundedAmount || 0));
+      const fromDue = r2(Math.min(due, remaining));
+      const refund = r2(Math.max(0, Math.min(remaining - fromDue, paid)));
+      due = r2(Math.max(0, due - fromDue)); paid = r2(Math.max(0, paid - refund));
+      total = r2(total + refund); fromDueTotal = r2(fromDueTotal + fromDue);
+    });
+    return { total, fromDue: fromDueTotal };
+  })();
 
   async function submitRefund(e) {
     e.preventDefault();
     setRefundError('');
     setRefundSaving(true);
     try {
-      await api.put(`/billing/bills/${refundBill.id}/items/${refundItem.id}/cancel`, {
-        amount: Number(refundForm.amount),
+      await api.put(`/billing/bills/${refundBill.id}/cancel-items`, {
+        itemIds: [...refundPick],
         mode: refundForm.mode,
         reason: refundForm.reason || undefined,
       });
-      setRefundItem(null);
+      setRefundPick(new Set());
+      setRefundConfirm(false);
       const freshBills = await load();
       // refresh the modal's own bill snapshot from the freshly reloaded list
       setRefundBill((prev) => freshBills.find((b) => b.id === prev?.id) || prev);
@@ -533,28 +559,41 @@ export default function Orders() {
 
       {refundBill && (
         <div className="modal-overlay" onClick={() => setRefundBill(null)}>
-          <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
             <h2>Cancel / Refund — {refundBill.billNo}</h2>
             <p style={{ fontSize: 13, color: '#64748b' }}>
-              Cancelling a test is per-test - the rest of the bill's tests are unaffected. The refund is that
-              test's amount after its share of the bill discount, so the discount on the remaining tests
-              stays correct.
+              Tick the tests to cancel (or Select All) and cancel them in one go - the tests not ticked are
+              unaffected. Each test's refund is its amount after its share of the bill discount, so the
+              discount on the remaining tests stays correct.
             </p>
             <table>
-              <thead><tr><th>Test</th><th>Price</th><th title="Price after its share of the bill discount (and GST)">After Discount</th><th>Refunded</th><th>Status</th><th></th></tr></thead>
+              <thead><tr>
+                <th style={{ width: 32 }}>
+                  <input
+                    type="checkbox"
+                    title="Select all"
+                    aria-label="Select all tests"
+                    checked={allPicked}
+                    disabled={cancellableTests.length === 0}
+                    onChange={toggleRefundAll}
+                  />
+                </th>
+                <th>Test</th><th>Price</th><th title="Price after its share of the bill discount (and GST)">After Discount</th><th>Refunded</th><th>Status</th><th></th></tr></thead>
               <tbody>
                 {refundBill.tests.map((t) => {
                   return (
-                    <tr key={t.id}>
+                    <tr key={t.id} style={{ cursor: t.itemStatus !== 'CANCELLED' && t.status !== 'RELEASED' ? 'pointer' : 'default' }} onClick={() => { if (t.itemStatus !== 'CANCELLED' && t.status !== 'RELEASED') toggleRefundPick(t.id); }}>
+                      <td>
+                        {t.itemStatus !== 'CANCELLED' && t.status !== 'RELEASED' && (
+                          <input type="checkbox" aria-label={`Select ${t.testName}`} checked={refundPick.has(t.id)} onChange={() => toggleRefundPick(t.id)} onClick={(e) => e.stopPropagation()} />
+                        )}
+                      </td>
                       <td>{t.testName}</td>
                       <td>₹{Number(t.price).toFixed(2)}</td>
                       <td>{t.charge != null ? `₹${Number(t.charge).toFixed(2)}` : '—'}</td>
                       <td>₹{Number(t.refundedAmount || 0).toFixed(2)}</td>
                       <td>{t.itemStatus === 'CANCELLED' ? <span className="badge CANCELLED">Cancelled</span> : <span className="badge">Active</span>}</td>
                       <td>
-                        {t.itemStatus !== 'CANCELLED' && t.status !== 'RELEASED' && (
-                          <button type="button" onClick={() => startRefundFor(t)}>Cancel & Refund</button>
-                        )}
                         {t.status === 'RELEASED' && t.itemStatus !== 'CANCELLED' && (
                           <span style={{ fontSize: 12, color: '#94a3b8' }}>Report released</span>
                         )}
@@ -565,16 +604,18 @@ export default function Orders() {
               </tbody>
             </table>
 
-            {refundItem && (
+            {refundConfirm && refundPick.size > 0 && (
               <form onSubmit={submitRefund} style={{ marginTop: 16, borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-                <h4 style={{ margin: '0 0 8px' }}>Refund for {refundItem.testName}</h4>
+                <h4 style={{ margin: '0 0 8px' }}>
+                  Cancel {refundPick.size === cancellableTests.length && refundPick.size > 1 ? `all ${refundPick.size} tests` : refundPick.size === 1 ? '1 test' : `${refundPick.size} tests`}
+                </h4>
                 <p style={{ fontSize: 13, color: '#475569', margin: '0 0 8px' }}>
-                  Price ₹{Number(refundItem.price).toFixed(2)} · after its share of the bill discount ₹{Number(refundItem.charge || 0).toFixed(2)}
-                  {Number(refundItem.fromDue) > 0 && <> · ₹{Number(refundItem.fromDue).toFixed(2)} clears the amount still due</>}
+                  {refundBill.tests.filter((t) => refundPick.has(t.id)).map((t) => t.testName).join(', ')}
+                  {refundPlan.fromDue > 0 && <> · ₹{refundPlan.fromDue.toFixed(2)} clears the amount still due</>}
                 </p>
                 <div className="form-grid">
-                  <label><span>Refund Amount</span>
-                    <input value={`₹${Number(refundForm.amount || 0).toFixed(2)}`} readOnly style={{ fontWeight: 700, background: '#f8fafc' }} />
+                  <label><span>Total Refund</span>
+                    <input value={`₹${refundPlan.total.toFixed(2)}`} readOnly style={{ fontWeight: 700, background: '#f8fafc' }} />
                   </label>
                   <label><span>Payment Mode</span>
                     <select value={refundForm.mode} onChange={(e) => setRefundForm((f) => ({ ...f, mode: e.target.value }))}>
@@ -587,16 +628,26 @@ export default function Orders() {
                 </div>
                 {refundError && <p className="error-text">{refundError}</p>}
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button type="button" onClick={() => setRefundItem(null)}>Back</button>
+                  <button type="button" onClick={() => setRefundConfirm(false)}>Back</button>
                   <button type="submit" disabled={refundSaving}>{refundSaving ? 'Saving…' : 'Confirm Cancellation & Refund'}</button>
                 </div>
               </form>
             )}
 
-            {!refundItem && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-                <button type="button" onClick={() => setRefundBill(null)}>Close</button>
-              </div>
+            {!refundConfirm && (
+              <>
+                {refundError && <p className="error-text">{refundError}</p>}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+                  <button type="button" className="secondary" onClick={() => setRefundBill(null)}>Close</button>
+                  <button
+                    type="button"
+                    disabled={refundPick.size === 0}
+                    onClick={() => { setRefundForm({ mode: 'Cash', reason: '' }); setRefundError(''); setRefundConfirm(true); }}
+                  >
+                    {refundPick.size === 0 ? 'Cancel & Refund' : `Cancel & Refund Selected (${refundPick.size})`}
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </div>

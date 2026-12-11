@@ -532,6 +532,87 @@ async function cancelBillItem(req, res) {
   return res.status(201).json({ refund: result, bill: withCharges(full) });
 }
 
+// PUT /api/billing/bills/:billId/cancel-items
+// Body: { itemIds, mode, reason } -- cancels several tests of one bill in one
+// go (e.g. "select all"), all or nothing. Each test is cancelled exactly as
+// cancelBillItem does, one after another in bill order: its charge first
+// clears what's still due, the rest is refunded. The refund amounts are
+// worked out here, not sent by the screen.
+async function cancelBillItems(req, res) {
+  const { clientId } = req.user;
+  const { billId } = req.params;
+  const { mode, reason } = req.body;
+  const ids = [...new Set((Array.isArray(req.body.itemIds) ? req.body.itemIds : []).map(Number).filter(Boolean))];
+  if (ids.length === 0) return res.status(400).json({ message: 'Select at least one test to cancel' });
+
+  const client = await Client.findByPk(clientId);
+  if (!client?.allowBillCancellationRefund) {
+    return res.status(403).json({ message: 'Cancellation & refund is not enabled for this clinic. Contact your administrator.' });
+  }
+
+  const bill = await Bill.findOne({ where: { id: billId, clientId } });
+  if (!bill) return res.status(404).json({ message: 'Bill not found' });
+  if (client.refundAllowedDays > 0 && bill.walkInDate) {
+    const daysSinceBilling = Math.floor((Date.now() - new Date(bill.walkInDate).getTime()) / (1000 * 60 * 60 * 24));
+    if (daysSinceBilling > client.refundAllowedDays) {
+      return res.status(400).json({
+        message: `Cancellation & refund is only allowed within ${client.refundAllowedDays} day(s) of billing. This bill was made ${daysSinceBilling} day(s) ago.`,
+      });
+    }
+  }
+
+  const allItems = await BillItem.findAll({
+    where: { billId: bill.id },
+    include: [{ model: Sample, include: [Report] }, Refund, TestMaster],
+    order: [['id', 'ASC']],
+  });
+  const chosen = allItems.filter((i) => ids.includes(i.id));
+  if (chosen.length !== ids.length) return res.status(404).json({ message: 'One or more tests were not found on this bill' });
+  for (const item of chosen) {
+    const name = item.TestMaster?.testName || 'A test';
+    if (item.status === 'CANCELLED') return res.status(400).json({ message: `${name} is already cancelled` });
+    if (item.Sample?.status === 'RELEASED') return res.status(400).json({ message: `${name}: its report has already been released, so it can't be cancelled` });
+  }
+
+  const charges = itemCharges(bill, allItems);
+  // Work out each test's split against the bill as it stands after the
+  // tests before it are cancelled - same result as cancelling them one by one.
+  let due = Number(bill.dueAmount) || 0;
+  let paid = Number(bill.paidAmount) || 0;
+  const plan = chosen.map((item) => {
+    const { fromDue, maxRefund } = cancellationSplit({ dueAmount: due, paidAmount: paid }, charges.get(item.id));
+    due = round2(Math.max(0, due - fromDue));
+    paid = round2(Math.max(0, paid - maxRefund));
+    return { item, refund: maxRefund };
+  });
+  const totalRefund = round2(plan.reduce((s, p) => s + p.refund, 0));
+  if (totalRefund > 0 && !mode?.trim()) {
+    return res.status(400).json({ message: 'Refund payment mode is required' });
+  }
+
+  await sequelize.transaction(async (t) => {
+    for (const { item, refund } of plan) {
+      if (refund > 0) {
+        await Refund.create({
+          billId: bill.id, billItemId: item.id, amount: refund, mode, reason: reason || null,
+        }, { transaction: t });
+      }
+      item.status = 'CANCELLED';
+      await item.save({ transaction: t });
+      if (item.Sample) {
+        item.Sample.status = 'CANCELLED';
+        await item.Sample.save({ transaction: t });
+      }
+    }
+    bill.dueAmount = due;
+    bill.paidAmount = paid;
+    await bill.save({ transaction: t });
+  });
+
+  const full = await Bill.findOne({ where: { id: bill.id, clientId }, include: [...billIncludes, Client] });
+  return res.status(201).json({ cancelled: plan.length, totalRefund, bill: withCharges(full) });
+}
+
 // PUT /api/billing/bills/:billId/discount
 // Body: { amount, mode, reason } -- applies an extra discount to a bill after
 // it's already been created, separate from any discount given at billing
@@ -924,7 +1005,7 @@ async function getBillAudit(req, res) {
 }
 
 module.exports = {
-  createBill, getBill, listBills, listTestPrices, listPackages, listPayors, listPayorTestPrices, cancelBillItem,
+  createBill, getBill, listBills, listTestPrices, listPackages, listPayors, listPayorTestPrices, cancelBillItem, cancelBillItems,
   applyPostBillingDiscount, cancelPostBillingDiscount, addBillItem, recordDuePayment,
   getBillingSettings, updateBillingSettings, shareBill, getBillAudit,
 };
