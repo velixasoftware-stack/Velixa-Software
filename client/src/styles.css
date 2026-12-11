@@ -732,7 +732,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #60a5fa
 .branding-preview img { max-width: 220px; max-height: 120px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; padding: 8px; }
 .branding-preview figcaption { font-size: 12px; color: #64748b; margin-top: 6px; }
 
-/* Bill Cum Receipt - one continuous bordered box (header, title, items,
+/* Bill Receipt - one continuous bordered box (header, title, items,
    totals) like a lab's existing paper/PDF bill stationery, rather than
    several separate floating cards - only the "amount in words" line sits
    outside it, matching the reference layout. */

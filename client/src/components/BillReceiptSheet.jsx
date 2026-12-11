@@ -107,7 +107,7 @@ export default function BillReceiptSheet({ bill }) {
           </div>
         </div>
 
-        <h3 className="bill-receipt-title">Bill Cum Receipt</h3>
+        <h3 className="bill-receipt-title">Bill Receipt</h3>
 
         <table className="bill-receipt-table">
           <thead><tr><th>S.No</th><th>Service Name</th><th>Barcode</th>{showNet ? <><th>Gross</th><th title="After its share of the discount / GST">Net</th></> : <th>Amount</th>}<th>Status</th></tr></thead>
