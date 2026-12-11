@@ -738,11 +738,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #60a5fa
    outside it, matching the reference layout. */
 .bill-receipt-box { border: 1px solid #1a1a1a; border-radius: 4px; overflow: hidden; }
 .bill-receipt-header {
-  display: grid; grid-template-columns: 160px 1fr; border-bottom: 1px solid #1a1a1a;
+  display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); border-bottom: 1px solid #1a1a1a;
 }
 .bill-receipt-logo {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  padding: 10px; border-right: 1px solid #1a1a1a;
+  padding: 10px; border-right: 1px solid #1a1a1a; min-width: 0;
 }
 .bill-receipt-logo img { max-width: 100%; max-height: 90px; object-fit: contain; }
 .bill-receipt-logo-fallback { font-weight: 800; font-size: 15px; text-align: center; color: #1a1a1a; }
@@ -753,9 +753,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #60a5fa
 .bill-receipt-info > div:nth-last-child(-n+2) { border-bottom: none; }
 .bill-receipt-info span { color: #475569; flex-shrink: 0; }
 .bill-receipt-info span::after { content: ':'; margin-left: 4px; }
-.bill-receipt-info strong { font-weight: 700; }
+.bill-receipt-info strong { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .bill-receipt-title { text-align: center; margin: 0; padding: 8px; font-size: 16px; letter-spacing: 0.02em; border-bottom: 1px solid #1a1a1a; }
-.bill-receipt-client-contact { text-align: center; margin: 0; font-size: 11px; color: #64748b; line-height: 1.4; }
+.bill-receipt-client-contact { text-align: center; margin: 0; font-size: 11px; color: #64748b; line-height: 1.4; width: 100%; overflow-wrap: anywhere; }
+.bill-receipt-client-contact span { display: block; }
 .bill-receipt-table { border: none; }
 .bill-receipt-table th, .bill-receipt-table td { border-bottom: 1px solid #e2e8f0; font-size: 13px; }
 .bill-receipt-table th { background: #f8fafc; text-transform: uppercase; font-size: 11px; letter-spacing: 0.03em; }

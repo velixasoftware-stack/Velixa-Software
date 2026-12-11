@@ -79,7 +79,7 @@ export default function BillReceiptSheet({ bill }) {
     bill.Client?.brandingAddress || bill.Client?.address,
     bill.Client?.brandingMobile || bill.Client?.mobile,
     bill.Client?.brandingEmail || bill.Client?.email,
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean);
 
   return (
     <div className="report-sheet bill-receipt">
@@ -89,7 +89,11 @@ export default function BillReceiptSheet({ bill }) {
             {bill.Client?.reportLogoPath
               ? <img src={bill.Client.reportLogoPath} alt="Logo" />
               : <div className="bill-receipt-logo-fallback">{brandName}</div>}
-            {bill.Client && <p className="bill-receipt-client-contact">{brandContact}</p>}
+            {bill.Client && brandContact.length > 0 && (
+              <p className="bill-receipt-client-contact">
+                {brandContact.map((line, i) => <span key={i}>{line}</span>)}
+              </p>
+            )}
           </div>
           <div className="bill-receipt-info">
             <div><span>Name</span><strong>{patientLabel(bill.Patient)}</strong></div>
