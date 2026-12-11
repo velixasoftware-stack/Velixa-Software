@@ -201,7 +201,8 @@ async function printReport(req, res) {
   if (!bill.outsourceReportPath) return res.status(400).json({ message: 'No report has been uploaded for this order yet' });
 
   const lab = bill.outsourceLabId ? await OutsourceLab.findByPk(bill.outsourceLabId) : null;
-  // The lab's own letterhead and margins; without one, the client's own.
+  // The lab's own letterhead and space; without one, the client's own letterhead
+  // at full page (the client's margins are for its in-house reports).
   const useLab = !!lab?.letterheadPath;
   const [report, letterhead] = await Promise.all([
     loadStoredFile(bill.outsourceReportPath),
@@ -214,8 +215,8 @@ async function printReport(req, res) {
     pdf = await buildOutsourcePdf({
       report,
       letterhead,
-      topMm: useLab ? lab.topMarginMm : client.reportTopMarginMm,
-      bottomMm: useLab ? lab.bottomMarginMm : client.reportBottomMarginMm,
+      topMm: useLab ? lab.topMarginMm : null,
+      bottomMm: useLab ? lab.bottomMarginMm : null,
       title: `Lab Report ${bill.billNo}`,
     });
   } catch (err) {

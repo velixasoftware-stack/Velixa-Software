@@ -4,9 +4,11 @@ const { StoredFile } = require('../models');
 /**
  * An outsourced report - the PDF/image another lab sent back - printed as it
  * is on a letterhead: each of its pages becomes one A4 page with the
- * letterhead behind it, scaled (never stretched) to fit between the
- * letterhead's header and footer. Same letterhead rules as utils/reportPdf.js:
- * a portrait image is a whole page, a wide one is a header strip.
+ * letterhead behind it. With a full-page (portrait) letterhead the report
+ * fills the whole sheet as it is - outside labs leave their own header and
+ * footer space - unless top/bottom space is set, which shrinks it (never
+ * stretched) to fit between them. A wide letterhead is a header strip, and
+ * the report goes below it.
  */
 
 const MM = 72 / 25.4;
@@ -42,7 +44,7 @@ function fit(w, h, area) {
 
 /**
  * report: the uploaded file; letterhead: an image (PNG/JPG) or null for none;
- * topMm/bottomMm: blank space for a full-page letterhead (null = defaults).
+ * topMm/bottomMm: space to keep clear on a full-page letterhead (null/0 = none: full page).
  */
 async function buildOutsourcePdf({ report, letterhead, topMm, bottomMm, title }) {
   const out = await PDFDocument.create();
@@ -52,8 +54,8 @@ async function buildOutsourcePdf({ report, letterhead, topMm, bottomMm, title })
   const lh = lhKind === 'png' ? await out.embedPng(letterhead) : lhKind === 'jpg' ? await out.embedJpg(letterhead) : null;
   const fullPage = lh && lh.height / lh.width >= 1;
   const stripH = lh && !fullPage ? Math.min(150, (PAGE_W - 2 * SIDE) * (lh.height / lh.width)) : 0;
-  const top = fullPage ? (Number(topMm) || 45) * MM : lh ? 4 * MM + stripH + 8 : 0;
-  const bottom = fullPage ? (Number(bottomMm) || 25) * MM : 0;
+  const top = fullPage ? (Number(topMm) || 0) * MM : lh ? 4 * MM + stripH + 8 : 0;
+  const bottom = fullPage ? (Number(bottomMm) || 0) * MM : 0;
   const area = { x: 0, y: bottom, width: PAGE_W, height: PAGE_H - top - bottom };
 
   const newPage = () => {

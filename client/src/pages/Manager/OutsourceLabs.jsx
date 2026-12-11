@@ -86,9 +86,11 @@ export default function OutsourceLabs() {
       <h3>Outside Labs</h3>
       <p style={{ fontSize: 13, color: '#64748b' }}>
         Labs you send samples to. Give each one its own letterhead: when that lab sends its report back, upload it
-        on the order (Orders &gt; Send Out) and it prints as it is on this letterhead. A full A4 (portrait) letterhead
-        is printed behind the whole page with the report in the blank space between its top and bottom (default 45
-        mm and 25 mm); a wide one is a header strip. A lab with no letterhead uses your own letterhead.
+        on the order (Orders &gt; Send Out) and it prints as it is on this letterhead. With a full A4 (portrait)
+        letterhead the report fills the whole page, as the lab sent it, with the letterhead behind it. Leave Top /
+        Bottom space empty for that; fill them in only if the report must be shrunk to sit between the letterhead's
+        header and footer. A wide letterhead is a header strip, with the report below it. A lab with no letterhead
+        uses your own letterhead.
       </p>
       {error && <p className="error-text">{error}</p>}
       {message && <p className="success-text">{message}</p>}
@@ -102,10 +104,10 @@ export default function OutsourceLabs() {
             <input key={fileKey} type="file" accept="image/png,image/jpeg" onChange={(e) => setFile(e.target.files[0] || null)} />
           </label>
           <label><span>Top space (mm)</span>
-            <input type="number" min="0" max="120" value={form.topMarginMm} onChange={(e) => setForm((f) => ({ ...f, topMarginMm: e.target.value }))} placeholder="45" />
+            <input type="number" min="0" max="120" value={form.topMarginMm} onChange={(e) => setForm((f) => ({ ...f, topMarginMm: e.target.value }))} placeholder="0" />
           </label>
           <label><span>Bottom space (mm)</span>
-            <input type="number" min="0" max="120" value={form.bottomMarginMm} onChange={(e) => setForm((f) => ({ ...f, bottomMarginMm: e.target.value }))} placeholder="25" />
+            <input type="number" min="0" max="120" value={form.bottomMarginMm} onChange={(e) => setForm((f) => ({ ...f, bottomMarginMm: e.target.value }))} placeholder="0" />
           </label>
           <div><button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Add Lab'}</button></div>
         </div>
@@ -119,9 +121,9 @@ export default function OutsourceLabs() {
               <td><input value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} /></td>
               <td><input type="file" accept="image/png,image/jpeg" onChange={(e) => setEditFile(e.target.files[0] || null)} /></td>
               <td>
-                <input type="number" min="0" max="120" style={{ width: 64 }} value={editForm.topMarginMm} placeholder="45" onChange={(e) => setEditForm((f) => ({ ...f, topMarginMm: e.target.value }))} />
+                <input type="number" min="0" max="120" style={{ width: 64 }} value={editForm.topMarginMm} placeholder="0" onChange={(e) => setEditForm((f) => ({ ...f, topMarginMm: e.target.value }))} />
                 {' / '}
-                <input type="number" min="0" max="120" style={{ width: 64 }} value={editForm.bottomMarginMm} placeholder="25" onChange={(e) => setEditForm((f) => ({ ...f, bottomMarginMm: e.target.value }))} />
+                <input type="number" min="0" max="120" style={{ width: 64 }} value={editForm.bottomMarginMm} placeholder="0" onChange={(e) => setEditForm((f) => ({ ...f, bottomMarginMm: e.target.value }))} />
               </td>
               <td>{lab.active ? 'Active' : 'Inactive'}</td>
               <td style={{ whiteSpace: 'nowrap' }}>
@@ -137,7 +139,7 @@ export default function OutsourceLabs() {
                   ? <a href={lab.letterheadUrl} target="_blank" rel="noreferrer"><img src={lab.letterheadUrl} alt={`${lab.name} letterhead`} style={{ height: 48, width: 'auto', maxWidth: 'none', border: '1px solid #e2e8f0' }} /></a>
                   : <span className="cell-sub">None - uses your letterhead</span>}
               </td>
-              <td>{lab.topMarginMm ?? 'default'} / {lab.bottomMarginMm ?? 'default'}</td>
+              <td>{lab.topMarginMm || lab.bottomMarginMm ? `${lab.topMarginMm ?? 0} / ${lab.bottomMarginMm ?? 0}` : 'Full page'}</td>
               <td><span className={`badge ${lab.active ? 'PAID' : 'EXPIRED'}`}>{lab.active ? 'Active' : 'Inactive'}</span></td>
               <td style={{ whiteSpace: 'nowrap' }}>
                 <button type="button" className="secondary" onClick={() => startEdit(lab)}>Edit</button>{' '}
