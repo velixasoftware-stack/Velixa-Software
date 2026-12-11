@@ -96,6 +96,7 @@ export default function ClientDetail() {
       allowBillCancellationRefund: clientRes.data.allowBillCancellationRefund,
       qrPaymentRequired: clientRes.data.qrPaymentRequired,
       requireBarcodeReceive: !!clientRes.data.requireBarcodeReceive,
+      allowOutsourceReports: !!clientRes.data.allowOutsourceReports,
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -459,6 +460,15 @@ export default function ClientDetail() {
             >
               <option value="yes">Required — client self-pays via QR</option>
               <option value="no">Not required — I'll record payments manually</option>
+            </select>
+          </label>
+          <label><span>Outside Lab Reports</span>
+            <select
+              value={form.allowOutsourceReports ? 'yes' : 'no'}
+              onChange={(e) => setForm((f) => ({ ...f, allowOutsourceReports: e.target.value === 'yes' }))}
+            >
+              <option value="no">Disabled</option>
+              <option value="yes">Enabled</option>
             </select>
           </label>
           <label><span>Barcode Received step (Lab)</span>

@@ -155,6 +155,10 @@ const Client = sequelize.define('Client', {
   // Lab workflow: a sample must be scanned in on "Barcode Received" after
   // collection, before results can be entered. Off = Collected -> Result entry.
   requireBarcodeReceive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Chief-Admin-controlled: this client sends some orders' samples to other
+  // labs (OutsourceLab) and uploads the report they send back, printed on
+  // that lab's letterhead - no collection/result entry for those orders.
+  allowOutsourceReports: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
   // once - unique across clients (see utils/barcode.js).
   barcodePrefix: { type: DataTypes.STRING(3), unique: true },
@@ -271,6 +275,22 @@ const ClientLocationTestPrice = sequelize.define('ClientLocationTestPrice', {
 }, {
   tableName: 'client_location_test_price',
   indexes: [{ unique: true, fields: ['locationId', 'testId'] }],
+});
+
+// A lab a client sends samples to (set up in Report Branding). Its own
+// letterhead is printed around the report that lab sends back; with none, the
+// client's own letterhead is used. Margins as Client.reportTopMarginMm.
+const OutsourceLab = sequelize.define('OutsourceLab', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  name: { type: DataTypes.STRING, allowNull: false },
+  letterheadPath: { type: DataTypes.STRING },
+  topMarginMm: { type: DataTypes.INTEGER },
+  bottomMarginMm: { type: DataTypes.INTEGER },
+  active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  ...AUDIT_FIELDS,
+}, {
+  tableName: 'outsource_lab',
+  indexes: [{ unique: true, fields: ['clientId', 'name'] }],
 });
 
 // ---- MASTERS ------------------------------------------------------------
@@ -793,6 +813,13 @@ const Bill = sequelize.define('Bill', {
   visitAddress: { type: DataTypes.STRING },
   transactionNumber: { type: DataTypes.STRING },
   remarks: { type: DataTypes.STRING },
+  // Sent out (outsourceLabId set) -> report uploaded (outsourceReportPath) ->
+  // completed (outsourcePrintedAt: printed on the lab's letterhead).
+  outsourceReportPath: { type: DataTypes.STRING },
+  outsourceUploadedAt: { type: DataTypes.DATE },
+  outsourceUploadedBy: { type: DataTypes.STRING },
+  outsourcePrintedAt: { type: DataTypes.DATE },
+  outsourcePrintedBy: { type: DataTypes.STRING },
   ...AUDIT_FIELDS,
 }, { tableName: 'bill' });
 
@@ -983,6 +1010,10 @@ ClientLocation.hasMany(Bill, { foreignKey: 'locationId' });
 Bill.belongsTo(ClientLocation, { foreignKey: 'locationId' });
 ClientLocation.hasMany(Sample, { foreignKey: 'locationId' });
 Sample.belongsTo(ClientLocation, { foreignKey: 'locationId' });
+Client.hasMany(OutsourceLab, { foreignKey: 'clientId' });
+OutsourceLab.belongsTo(Client, { foreignKey: 'clientId' });
+OutsourceLab.hasMany(Bill, { foreignKey: 'outsourceLabId' });
+Bill.belongsTo(OutsourceLab, { foreignKey: 'outsourceLabId' });
 
 Client.hasMany(ClientTestPrice, { foreignKey: 'clientId', onDelete: 'CASCADE' });
 ClientTestPrice.belongsTo(Client, { foreignKey: 'clientId' });
@@ -1193,6 +1224,7 @@ module.exports = {
   ClientUser,
   ClientLocation,
   ClientLocationTestPrice,
+  OutsourceLab,
   TestGroup,
   StoredFile,
   PatientTitle,

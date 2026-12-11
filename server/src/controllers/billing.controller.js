@@ -2,6 +2,7 @@ const { Op } = require('sequelize');
 const {
   sequelize, Bill, BillItem, Refund, BillDiscount, DuePayment, ClientTestPrice, TestMaster, Sample, Report, Patient,
   ReferralDoctor, Client, Payor, PayorTestPrice, ClientTestShortName, Package, PayorInvoice, PayorInvoiceItem, ClientLocation,
+  OutsourceLab,
 } = require('../models');
 const { locationWhere, sessionLocationId, applyLocationPrices } = require('../utils/location');
 const { findOrCreatePatient } = require('./patient.controller');
@@ -12,6 +13,7 @@ const { nextBarcodes } = require('../utils/barcode');
 const { fastingPostLunchConflict } = require('../utils/testType');
 const { isBillableForClient } = require('../utils/testStatus');
 const { itemCharges, cancellationSplit, withCharges, round2 } = require('../utils/billCharges');
+const { outsourceStatus } = require('./outsource.controller');
 
 /**
  * Next bill number for a client: its Client Code immediately followed by a
@@ -641,7 +643,7 @@ async function listBills(req, res) {
   const { clientId } = req.user;
   const bills = await Bill.findAll({
     where: { clientId, ...locationWhere(req) },
-    include: [...billIncludes, { model: ClientLocation, attributes: ['name'] }],
+    include: [...billIncludes, { model: ClientLocation, attributes: ['name'] }, { model: OutsourceLab, attributes: ['name'] }],
     order: [['createdAt', 'DESC']],
     limit: 200,
   });
@@ -663,6 +665,13 @@ async function listBills(req, res) {
     paymentMode: b.paymentMode,
     createdAt: b.createdAt,
     location: b.ClientLocation?.name || null,
+    outsource: b.outsourceLabId ? {
+      labId: b.outsourceLabId,
+      labName: b.OutsourceLab?.name || null,
+      status: outsourceStatus(b),
+      uploadedAt: b.outsourceUploadedAt,
+      printedAt: b.outsourcePrintedAt,
+    } : null,
     patient: b.Patient ? { id: b.Patient.id, umr: b.Patient.umr, title: b.Patient.title, name: b.Patient.name, mobile: b.Patient.mobile } : null,
     referredDoctor: b.ReferralDoctor?.name || null,
     payor: b.Payor?.name || null,
@@ -749,6 +758,7 @@ async function getBillingSettings(req, res) {
     postDiscountAllowedDays: client.postDiscountAllowedDays,
     defaultGstPercent: client.defaultGstPercent,
     requireBarcodeReceive: client.requireBarcodeReceive,
+    allowOutsourceReports: client.allowOutsourceReports, // set by Chief Admin only
   });
 }
 

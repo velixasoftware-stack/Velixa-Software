@@ -12,6 +12,7 @@ const { queueReportReadyIfComplete } = require('../utils/clientNotify');
 const { buildReportPdf } = require('../utils/reportPdf');
 const { sortParameters, sortResultsByParameter } = require('../utils/parameterOrder');
 const { getCurrentActor } = require('../utils/auditContext');
+const { outsourceInfo } = require('./outsource.controller');
 const { fastingPostLunchConflict } = require('../utils/testType');
 const { applyClientRanges } = require('../utils/clientRanges');
 const { hiddenKey, hiddenParameterKeys } = require('../utils/hiddenParameters');
@@ -127,8 +128,10 @@ async function listSamples(req, res) {
   const withRanges = await Promise.all(jsons.map((j) => withResolvedRanges(j, hidden, { rangesAttached: true })));
   // canRevoke: released and still inside the revoke window - the lab screen
   // offers Revoke only for these (the server re-checks on revoke anyway).
-  for (const s of withRanges) s.canRevoke = !revokeBlockReason(s);
-  return res.json(withRanges);
+  for (const s of withRanges) s.canRevoke = !revokeBlockReason(s) && !s.BillItem?.Bill?.outsourceLabId;
+  // An order sent to another lab needs no collection or result entry here:
+  // its tests appear only once its report is uploaded (as released).
+  return res.json(withRanges.filter((s) => !s.BillItem?.Bill?.outsourceLabId || ['RELEASED', 'CANCELLED'].includes(s.status)));
 }
 
 // GET /api/lab/samples/:id
@@ -428,6 +431,8 @@ async function getBillReport(req, res) {
   const { clientId } = req.user;
   const bill = await Bill.findOne({ where: { id: req.params.billId, clientId }, include: [Patient, Client, ReferralDoctor, Payor] });
   if (!bill) return res.status(404).json({ message: 'Bill not found' });
+  // Sent to another lab: the report screen prints that lab's uploaded report instead.
+  if (bill.outsourceReportPath) return res.json({ outsource: await outsourceInfo(bill) });
   const report = await buildBillReport(bill);
   if (!report) return res.status(404).json({ message: 'No released reports for this bill yet' });
   // The QR code printed on the report links to /r/<reportToken>.
@@ -466,6 +471,9 @@ async function getPublicReportPdf(req, res) {
 /** The released report for one bill (null when nothing is released yet). */
 async function buildBillReport(bill) {
   const { clientId } = bill;
+  // An outsourced order's report is the uploaded file (outsource.controller.js),
+  // not built from results - so no QR page or WhatsApp/email copy from here.
+  if (bill.outsourceReportPath) return null;
   const samples = await Sample.findAll({
     where: { clientId },
     include: [

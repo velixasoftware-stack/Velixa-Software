@@ -9,6 +9,7 @@ import { doctorLabel, patientLabel, formatDateDMY } from '../../utils/format';
 import Sparkline from '../../components/Sparkline';
 import { rangeLabel } from '../../components/NormalRangeText';
 import { analyzeLetterhead, DEFAULT_LETTERHEAD_TOP_MM, DEFAULT_LETTERHEAD_BOTTOM_MM } from '../../utils/letterhead';
+import OutsourceReport from '../../components/OutsourceReport';
 
 /** Day-Month-Year and time, e.g. "16-OCT-2026 05:11 PM". */
 function formatDateTime(d) {
@@ -476,7 +477,7 @@ export default function LabReport({ publicToken } = {}) {
   }, [reportLink]);
 
   // Older server responses have no groups - treat them as one unnamed group.
-  const units = useMemo(() => (report ? buildUnits({
+  const units = useMemo(() => (report && !report.outsource ? buildUnits({
     groups: report.groups || [{ name: null, tests: report.tests, doctor: report.doctor }],
     trend,
     includeTrend,
@@ -533,6 +534,8 @@ export default function LabReport({ publicToken } = {}) {
 
   if (error) return <div className="card"><p className="error-text">{error}</p></div>;
   if (!report) return <p>Loading…</p>;
+  // Sent to an outside lab: its uploaded report, on that lab's letterhead.
+  if (report.outsource) return <OutsourceReport info={report.outsource} />;
 
   const { tests } = report;
   const releasedAt = tests.map((t) => t.releasedAt).filter(Boolean).sort().slice(-1)[0];

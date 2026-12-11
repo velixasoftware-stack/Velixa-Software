@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../../api/client';
 import { analyzeLetterhead, DEFAULT_LETTERHEAD_TOP_MM, DEFAULT_LETTERHEAD_BOTTOM_MM } from '../../utils/letterhead';
+import OutsourceLabs from './OutsourceLabs';
 
 export default function ReportBranding() {
   const [branding, setBranding] = useState({ logoUrl: null, letterheadUrl: null });
@@ -267,6 +268,8 @@ export default function ReportBranding() {
         </tbody>
       </table>
     </div>
+
+    <OutsourceLabs />
     </>
   );
 }

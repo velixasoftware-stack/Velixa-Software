@@ -164,6 +164,14 @@ async function start() {
     'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "receivedBy" VARCHAR(255)',
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "barcodePrefix" VARCHAR(3)',
     'CREATE UNIQUE INDEX IF NOT EXISTS client_barcode_prefix ON client ("barcodePrefix")',
+    // Outsourced reports - see Client.allowOutsourceReports / OutsourceLab.
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "allowOutsourceReports" BOOLEAN NOT NULL DEFAULT false',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceLabId" INTEGER REFERENCES outsource_lab(id) ON DELETE SET NULL',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceReportPath" VARCHAR(255)',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceUploadedAt" TIMESTAMPTZ',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceUploadedBy" VARCHAR(255)',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourcePrintedAt" TIMESTAMPTZ',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourcePrintedBy" VARCHAR(255)',
   ].join(';\n'));
   // The new RECEIVED sample status - its own statement, as Postgres adds an enum
   // value outside a multi-statement batch. IF NOT EXISTS: safe on every boot.
