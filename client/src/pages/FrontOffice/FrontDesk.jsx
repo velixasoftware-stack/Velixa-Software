@@ -5,6 +5,7 @@ import BillReceiptSheet from '../../components/BillReceiptSheet';
 import ShareButton from '../../components/ShareButton';
 import ReferralDoctorPicker from '../../components/ReferralDoctorPicker';
 import PatientTitleSelect from '../../components/PatientTitleSelect';
+import { isThermal, printThermalReceipt, ThermalPreview } from '../../components/ThermalReceipt';
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -63,6 +64,8 @@ export default function FrontDesk() {
   const discountGiven = (Number(discount) || 0) > 0;
 
   const [bill, setBill] = useState(null);
+  const [printFormat, setPrintFormat] = useState('A4'); // Chief Admin: A4 or a thermal roll
+  const thermal = isThermal(printFormat);
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
 
@@ -70,7 +73,10 @@ export default function FrontDesk() {
     api.get('/billing/test-prices').then((r) => setPrices(r.data));
     api.get('/billing/packages').then((r) => setPackages(r.data)).catch(() => setPackages([]));
     api.get('/billing/payors').then((r) => setPayors(r.data));
-    api.get('/billing-settings').then((r) => setGstPercent(String(r.data.defaultGstPercent ?? 0)));
+    api.get('/billing-settings').then((r) => {
+      setGstPercent(String(r.data.defaultGstPercent ?? 0));
+      setPrintFormat(r.data.billPrintFormat || 'A4');
+    });
   }, []);
 
   useEffect(() => {
@@ -332,11 +338,11 @@ export default function FrontDesk() {
     return (
       <div>
         <div className="no-print" style={{ marginBottom: 16, display: 'flex', gap: 8 }}>
-          <button onClick={() => window.print()}>Print Bill</button>
+          <button onClick={() => (thermal ? printThermalReceipt(bill, printFormat) : window.print())}>Print Bill</button>
           <ShareButton apiPath={`/billing/bills/${bill.id}/share`} />
           <button className="secondary" onClick={startNewBill}>New Bill</button>
         </div>
-        <BillReceiptSheet bill={bill} />
+        {thermal ? <ThermalPreview bill={bill} format={printFormat} /> : <BillReceiptSheet bill={bill} />}
       </div>
     );
   }

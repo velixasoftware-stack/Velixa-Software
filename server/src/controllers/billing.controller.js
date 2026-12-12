@@ -841,6 +841,7 @@ async function getBillingSettings(req, res) {
     requireBarcodeReceive: client.requireBarcodeReceive,
     allowOutsourceReports: client.allowOutsourceReports, // set by Chief Admin only
     allowExpenses: client.allowExpenses, // set by Chief Admin only
+    billPrintFormat: client.billPrintFormat || 'A4', // set by Chief Admin only
   });
 }
 

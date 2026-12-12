@@ -162,6 +162,9 @@ const Client = sequelize.define('Client', {
   // Expenses (Chief Admin switches it on per client; who may enter them is
   // the "expenses" screen, granted per role in Chief Admin > client > Role Screens).
   allowExpenses: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // How the Bill Receipt prints (Chief Admin): A4 sheet, or a thermal roll
+  // receipt (80 mm / 58 mm) that prints in one click from Front Desk / Orders.
+  billPrintFormat: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'A4' },
   // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
   // once - unique across clients (see utils/barcode.js).
   barcodePrefix: { type: DataTypes.STRING(3), unique: true },

@@ -7,6 +7,7 @@ import { StatusLegend, TestStatusSummary, TestStatusDetail } from '../../compone
 import { doctorLabel, patientLabel } from '../../utils/format';
 import AuditTrail from '../../components/AuditTrail';
 import { OUTSOURCE_STATUS, openOutsourceReport } from '../../utils/outsourceReport';
+import { isThermal, printThermalReceipt } from '../../components/ThermalReceipt';
 
 const REFUND_MODES = ['Cash', 'Card', 'UPI', 'Insurance'];
 
@@ -63,6 +64,21 @@ export default function Orders() {
     setBills(data);
     return data;
   }
+  // Thermal receipt clients print the bill in one click, without the Print Bill page.
+  const [printingBillId, setPrintingBillId] = useState(null);
+  async function printBill(b) {
+    if (!isThermal(settings?.billPrintFormat)) { navigate(`/app/billing/print/${b.id}`); return; }
+    setPrintingBillId(b.id);
+    try {
+      const { data } = await api.get(`/billing/bills/${b.id}`);
+      printThermalReceipt(data, settings.billPrintFormat);
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'Failed to load the bill for printing');
+    } finally {
+      setPrintingBillId(null);
+    }
+  }
+
   async function loadSettings() {
     const { data } = await api.get('/billing-settings');
     setSettings(data);
@@ -400,7 +416,7 @@ export default function Orders() {
                   <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => navigate(`/app/orders/${b.id}/edit`)}>
                     <Icon name="edit" size={15} />
                   </button>
-                  <button className="icon-btn" title="Print Bill" aria-label="Print Bill" onClick={() => navigate(`/app/billing/print/${b.id}`)}>
+                  <button className="icon-btn" title="Print Bill" aria-label="Print Bill" disabled={printingBillId === b.id} onClick={() => printBill(b)}>
                     <Icon name="print" size={15} />
                   </button>
                   <button className="icon-btn" title="Print Report" aria-label="Print Report" disabled={!anyReleased} onClick={() => navigate(`/app/report/${b.id}`)}>

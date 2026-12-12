@@ -174,6 +174,8 @@ async function start() {
     'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourcePrintedBy" VARCHAR(255)',
     // Expenses - see Client.allowExpenses / Expense.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "allowExpenses" BOOLEAN NOT NULL DEFAULT false',
+    // Bill Receipt print format - see Client.billPrintFormat.
+    "ALTER TABLE client ADD COLUMN IF NOT EXISTS \"billPrintFormat\" VARCHAR(16) NOT NULL DEFAULT 'A4'",
   ].join(';\n'));
   // The new RECEIVED sample status - its own statement, as Postgres adds an enum
   // value outside a multi-statement batch. IF NOT EXISTS: safe on every boot.

@@ -98,6 +98,7 @@ export default function ClientDetail() {
       requireBarcodeReceive: !!clientRes.data.requireBarcodeReceive,
       allowOutsourceReports: !!clientRes.data.allowOutsourceReports,
       allowExpenses: !!clientRes.data.allowExpenses,
+      billPrintFormat: clientRes.data.billPrintFormat || 'A4',
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -480,6 +481,16 @@ export default function ClientDetail() {
             >
               <option value="no">Disabled</option>
               <option value="yes">Enabled</option>
+            </select>
+          </label>
+          <label><span>Bill Receipt Print</span>
+            <select
+              value={form.billPrintFormat || 'A4'}
+              onChange={(e) => setForm((f) => ({ ...f, billPrintFormat: e.target.value }))}
+            >
+              <option value="A4">A4 sheet (current)</option>
+              <option value="THERMAL_80">Thermal 80 mm (one-click print)</option>
+              <option value="THERMAL_58">Thermal 58 mm (one-click print)</option>
             </select>
           </label>
           <label><span>Barcode Received step (Lab)</span>
