@@ -38,6 +38,7 @@ import PendingTests from './pages/Lab/PendingTests';
 import Announcements from './pages/ChiefAdmin/Announcements';
 import LabReport from './pages/Lab/LabReport';
 import Reports from './pages/Manager/Reports';
+import Expenses from './pages/FrontOffice/Expenses';
 import ReportBranding from './pages/Manager/ReportBranding';
 import PayorInvoices from './pages/Manager/PayorInvoices';
 import DoctorCommission from './pages/Manager/DoctorCommission';
@@ -89,6 +90,8 @@ export default function App() {
         <Route path="masters" element={<ProtectedRoute type="CLIENT_USER" roles={['MASTER_MANAGER']}><Masters /></ProtectedRoute>} />
         <Route path="payors" element={<ProtectedRoute type="CLIENT_USER" roles={['MASTER_MANAGER']}><Payors /></ProtectedRoute>} />
         <Route path="tickets" element={<Tickets />} />
+        {/* Access is checked by the server (client switched on + role has the "expenses" screen). */}
+        <Route path="expenses" element={<ProtectedRoute type="CLIENT_USER"><Expenses /></ProtectedRoute>} />
         <Route path="billing" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE']}><FrontDesk /></ProtectedRoute>} />
         <Route path="orders" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE', 'MANAGER']}><Orders /></ProtectedRoute>} />
         <Route path="orders/:billId/edit" element={<ProtectedRoute type="CLIENT_USER" roles={['FRONT_OFFICE', 'MANAGER']}><EditOrder /></ProtectedRoute>} />

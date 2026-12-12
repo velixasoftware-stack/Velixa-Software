@@ -517,7 +517,7 @@ async function updateClient(req, res) {
 
   const {
     clientName, mobile, email, address, salesPerson, marketingPersonPrice, active, allowBillCancellationRefund,
-    qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive, allowOutsourceReports,
+    qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive, allowOutsourceReports, allowExpenses,
   } = req.body;
 
   let monthlyAmount = client.monthlyAmount;
@@ -551,6 +551,7 @@ async function updateClient(req, res) {
     qrPaymentRequired: qrPaymentRequired ?? client.qrPaymentRequired,
     requireBarcodeReceive: requireBarcodeReceive ?? client.requireBarcodeReceive,
     allowOutsourceReports: allowOutsourceReports ?? client.allowOutsourceReports,
+    allowExpenses: allowExpenses ?? client.allowExpenses,
   });
   return res.json(client);
 }

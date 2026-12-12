@@ -840,6 +840,7 @@ async function getBillingSettings(req, res) {
     defaultGstPercent: client.defaultGstPercent,
     requireBarcodeReceive: client.requireBarcodeReceive,
     allowOutsourceReports: client.allowOutsourceReports, // set by Chief Admin only
+    allowExpenses: client.allowExpenses, // set by Chief Admin only
   });
 }
 

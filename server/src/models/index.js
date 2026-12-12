@@ -159,6 +159,9 @@ const Client = sequelize.define('Client', {
   // labs (OutsourceLab) and uploads the report they send back, printed on
   // that lab's letterhead - no collection/result entry for those orders.
   allowOutsourceReports: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Expenses (Chief Admin switches it on per client; who may enter them is
+  // the "expenses" screen, granted per role in Chief Admin > client > Role Screens).
+  allowExpenses: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
   // once - unique across clients (see utils/barcode.js).
   barcodePrefix: { type: DataTypes.STRING(3), unique: true },
@@ -291,6 +294,30 @@ const OutsourceLab = sequelize.define('OutsourceLab', {
 }, {
   tableName: 'outsource_lab',
   indexes: [{ unique: true, fields: ['clientId', 'name'] }],
+});
+
+// Money paid out by a client (rent, salary, courier, consumables...). The
+// amount was taken from one user's collection (takenFromUser, the username -
+// as the reports name users), so it comes off that user's collection, and
+// off its payment mode, in User-wise / Payment Mode-wise and the finance
+// totals. Never deleted: a wrong entry is cancelled (cancelledAt) and drops
+// out of every total.
+const Expense = sequelize.define('Expense', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  expenseDate: { type: DataTypes.DATEONLY, allowNull: false },
+  category: { type: DataTypes.STRING, allowNull: false },
+  amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+  paymentMode: { type: DataTypes.STRING, allowNull: false, defaultValue: 'Cash' },
+  paidTo: { type: DataTypes.STRING },
+  description: { type: DataTypes.STRING(500) },
+  takenFromUser: { type: DataTypes.STRING, allowNull: false },
+  cancelledAt: { type: DataTypes.DATE },
+  cancelledBy: { type: DataTypes.STRING },
+  cancelReason: { type: DataTypes.STRING },
+  ...AUDIT_FIELDS,
+}, {
+  tableName: 'expense',
+  indexes: [{ fields: ['clientId', 'expenseDate'] }],
 });
 
 // ---- MASTERS ------------------------------------------------------------
@@ -1010,6 +1037,12 @@ ClientLocation.hasMany(Bill, { foreignKey: 'locationId' });
 Bill.belongsTo(ClientLocation, { foreignKey: 'locationId' });
 ClientLocation.hasMany(Sample, { foreignKey: 'locationId' });
 Sample.belongsTo(ClientLocation, { foreignKey: 'locationId' });
+Client.hasMany(Expense, { foreignKey: 'clientId' });
+Expense.belongsTo(Client, { foreignKey: 'clientId' });
+ClientLocation.hasMany(Expense, { foreignKey: 'locationId' });
+Expense.belongsTo(ClientLocation, { foreignKey: 'locationId' });
+ClientUser.hasMany(Expense, { foreignKey: 'takenFromUserId' });
+Expense.belongsTo(ClientUser, { foreignKey: 'takenFromUserId', as: 'TakenFrom' });
 Client.hasMany(OutsourceLab, { foreignKey: 'clientId' });
 OutsourceLab.belongsTo(Client, { foreignKey: 'clientId' });
 OutsourceLab.hasMany(Bill, { foreignKey: 'outsourceLabId' });
@@ -1225,6 +1258,7 @@ module.exports = {
   ClientLocation,
   ClientLocationTestPrice,
   OutsourceLab,
+  Expense,
   TestGroup,
   StoredFile,
   PatientTitle,

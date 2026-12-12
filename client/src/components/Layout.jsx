@@ -12,6 +12,7 @@ import api from '../api/client';
 export const SCREEN_CATALOG = [
   { key: 'billing', to: '/app/billing', label: 'Patient & Billing', icon: 'billing', group: 'Front Office' },
   { key: 'orders', to: '/app/orders', label: 'Orders', icon: 'orders', group: 'Front Office' },
+  { key: 'expenses', to: '/app/expenses', label: 'Expenses', icon: 'wallet', group: 'Front Office' },
   { key: 'lab', to: '/app/lab', label: 'Laboratory', icon: 'lab', group: 'Laboratory' },
   { key: 'barcode-receive', to: '/app/barcode-receive', label: 'Barcode Received', icon: 'lab', group: 'Laboratory' },
   { key: 'pending-tests', to: '/app/pending-tests', label: 'Pending Lab Tests', icon: 'clock', group: 'Laboratory' },
@@ -213,11 +214,15 @@ export function AppLayout() {
   // Barcode Received is in the menu only for a lab that uses that step.
   const [needReceive, setNeedReceive] = useState(!!auth?.client?.requireBarcodeReceive);
   const roles = auth?.user?.roles || [];
-  const links = getNavLinks(roles, roleScreens).filter((l) => l.key !== 'barcode-receive' || needReceive);
+  // Expenses is in the menu only once Chief Admin has switched it on for this client.
+  const [hasExpenses, setHasExpenses] = useState(false);
+  const links = getNavLinks(roles, roleScreens)
+    .filter((l) => l.key !== 'barcode-receive' || needReceive)
+    .filter((l) => l.key !== 'expenses' || hasExpenses);
 
   useEffect(() => {
     api.get('/role-screens/effective').then((r) => setRoleScreens(r.data)).catch(() => {});
-    api.get('/billing-settings').then((r) => setNeedReceive(!!r.data.requireBarcodeReceive)).catch(() => {});
+    api.get('/billing-settings').then((r) => { setNeedReceive(!!r.data.requireBarcodeReceive); setHasExpenses(!!r.data.allowExpenses); }).catch(() => {});
   }, []);
 
   return (

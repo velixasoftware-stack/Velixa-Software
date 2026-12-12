@@ -43,7 +43,7 @@ const BUILTIN_SALES_ROLE_SCREENS = {
 // Every screen a client-side role can be granted access to, and which of the
 // client-side roles have their screen access configurable at all (ADMIN
 // always sees everything, by design - it's the role doing the configuring).
-const ALL_SCREEN_KEYS = ['masters', 'payors', 'tickets', 'billing', 'orders', 'lab', 'reports', 'report-branding', 'payor-invoices', 'test-parameters', 'pending-tests', 'doctor-commission', 'barcode-receive'];
+const ALL_SCREEN_KEYS = ['masters', 'payors', 'tickets', 'billing', 'orders', 'lab', 'reports', 'report-branding', 'payor-invoices', 'test-parameters', 'pending-tests', 'doctor-commission', 'barcode-receive', 'expenses'];
 const CONFIGURABLE_ROLES = [ROLES.FRONT_OFFICE, ROLES.LAB_USER, ROLES.MANAGER, ROLES.MASTER_MANAGER];
 
 // Built-in fallback used the moment a role has no RoleScreenDefault row yet

@@ -42,6 +42,14 @@ function computeEffective(defaults, overrides, grants = {}) {
   return effective;
 }
 
+/** Every screen a client user can open, from all their roles (ADMIN: every screen). */
+async function screensForUser(clientId, roles = []) {
+  if (roles.includes('ADMIN')) return [...ALL_SCREEN_KEYS];
+  const [defaults, overrides, grants] = await Promise.all([getDefaultsMap(), getOverrideMap(clientId), getGrantMap(clientId)]);
+  const effective = computeEffective(defaults, overrides, grants);
+  return [...new Set(roles.flatMap((r) => effective[r] || []))];
+}
+
 // GET /api/role-screen-defaults  (Chief Admin, ADMIN only)
 async function getRoleScreenDefaults(req, res) {
   const defaults = await getDefaultsMap();
@@ -133,5 +141,5 @@ async function updateClientRoleScreensForAdmin(req, res) {
 
 module.exports = {
   getRoleScreenDefaults, updateRoleScreenDefault, getClientRoleScreens, updateClientRoleScreens, getEffectiveRoleScreens,
-  getClientRoleScreensForAdmin, updateClientRoleScreensForAdmin,
+  getClientRoleScreensForAdmin, updateClientRoleScreensForAdmin, screensForUser,
 };

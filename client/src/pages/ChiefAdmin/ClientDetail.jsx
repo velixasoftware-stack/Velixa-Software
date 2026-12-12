@@ -97,6 +97,7 @@ export default function ClientDetail() {
       qrPaymentRequired: clientRes.data.qrPaymentRequired,
       requireBarcodeReceive: !!clientRes.data.requireBarcodeReceive,
       allowOutsourceReports: !!clientRes.data.allowOutsourceReports,
+      allowExpenses: !!clientRes.data.allowExpenses,
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -466,6 +467,16 @@ export default function ClientDetail() {
             <select
               value={form.allowOutsourceReports ? 'yes' : 'no'}
               onChange={(e) => setForm((f) => ({ ...f, allowOutsourceReports: e.target.value === 'yes' }))}
+            >
+              <option value="no">Disabled</option>
+              <option value="yes">Enabled</option>
+            </select>
+          </label>
+          <label><span>Expenses</span>
+            <select
+              value={form.allowExpenses ? 'yes' : 'no'}
+              onChange={(e) => setForm((f) => ({ ...f, allowExpenses: e.target.value === 'yes' }))}
+              title="Who can enter expenses: tick the Expenses screen for a role in Role Screens below"
             >
               <option value="no">Disabled</option>
               <option value="yes">Enabled</option>

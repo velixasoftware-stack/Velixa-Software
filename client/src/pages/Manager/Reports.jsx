@@ -98,7 +98,8 @@ function DoctorWiseRevenue({ doctors, view, onView, onExcel }) {
 
 /** ₹ with Indian digit grouping, e.g. ₹1,05,000. */
 function inr(n) {
-  return `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const v = Number(n || 0);
+  return `${v < 0 ? '−' : ''}₹${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
 // Same stage colours as the Orders / Laboratory screens.
@@ -250,6 +251,8 @@ export default function Reports() {
   }
 
   const outstandingAmt = Number(collection?.outstanding || 0);
+  // Expense columns/tiles show once Chief Admin has switched Expenses on (or there are some).
+  const showExp = !!collection?.expensesEnabled;
   const collectedPct = Number(collection?.totalBilled) > 0
     ? Math.round((Number(collection.totalCollected || 0) / Number(collection.totalBilled)) * 100)
     : null;
@@ -321,13 +324,19 @@ export default function Reports() {
           hint={outstandingAmt > 0 ? 'To be collected' : 'All settled'}
         />
       </div>
+      {showExp && (
+        <div className="kpi-row">
+          <Kpi tone="rose" icon="wallet" label="Expenses" value={inr(collection?.totalExpenses)} hint="Paid out of the collection" />
+          <Kpi tone="green" icon="invoice" label="Net in Hand" value={inr(collection?.netInHand)} hint="Total Collected − Expenses" />
+        </div>
+      )}
 
       {multiLocation && (
         <div className="card">
           <h3>Location-wise Transactions</h3>
           <table>
             <thead>
-              <tr><th>Location</th><th>Bills</th><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Refunded</th><th>Outstanding</th></tr>
+              <tr><th>Location</th><th>Bills</th><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Refunded</th><th>Outstanding</th>{showExp && <><th>Expenses</th><th>Net in Hand</th></>}</tr>
             </thead>
             <tbody>
               {locationWise.map((l) => (
@@ -342,6 +351,7 @@ export default function Reports() {
                   </td>
                   <td>{l.bills}</td><td>{inr(l.gross)}</td><td>{inr(l.discount)}</td>
                   <td><strong>{inr(l.net)}</strong></td><td>{inr(l.collected)}</td><td>{inr(l.refunded)}</td><td>{inr(l.outstanding)}</td>
+                  {showExp && <><td>{inr(l.expenses)}</td><td><strong>{inr(l.inHand)}</strong></td></>}
                 </tr>
               ))}
               {locationWise.length === 0 && <tr><td colSpan={8}>No bills in this period.</td></tr>}
@@ -350,7 +360,7 @@ export default function Reports() {
               <tfoot>
                 <tr>
                   <th>Total</th><th>{locationWise.reduce((s, l) => s + l.bills, 0)}</th>
-                  {['gross', 'discount', 'net', 'collected', 'refunded', 'outstanding'].map((k) => (
+                  {['gross', 'discount', 'net', 'collected', 'refunded', 'outstanding', ...(showExp ? ['expenses', 'inHand'] : [])].map((k) => (
                     <th key={k}>{inr(locationWise.reduce((s, l) => s + l[k], 0))}</th>
                   ))}
                 </tr>
@@ -364,11 +374,11 @@ export default function Reports() {
         <div className="card">
           <h3>Payment Mode-wise</h3>
           <table>
-            <thead><tr><th>Payment Mode</th><th>Payments</th><th>Collected</th><th>Refunded / Paid Back</th><th>Net</th></tr></thead>
+            <thead><tr><th>Payment Mode</th><th>Payments</th><th>Collected</th><th>Refunded / Paid Back</th>{showExp && <th>Expenses</th>}<th>Net</th></tr></thead>
             <tbody>
               {breakdown.byMode.map((m) => (
                 <tr key={m.mode}>
-                  <td>{m.mode}</td><td>{m.payments}</td><td>{inr(m.collected)}</td><td>{inr(m.refunded)}</td><td><strong>{inr(m.net)}</strong></td>
+                  <td>{m.mode}</td><td>{m.payments}</td><td>{inr(m.collected)}</td><td>{inr(m.refunded)}</td>{showExp && <td>{inr(m.expenses)}</td>}<td><strong>{inr(m.net)}</strong></td>
                 </tr>
               ))}
               {breakdown.byMode.length === 0 && <tr><td colSpan={5}>No payments in this period.</td></tr>}
@@ -379,6 +389,7 @@ export default function Reports() {
                   <th>Total</th><th>{breakdown.byMode.reduce((s, m) => s + m.payments, 0)}</th>
                   <th>{inr(breakdown.byMode.reduce((s, m) => s + m.collected, 0))}</th>
                   <th>{inr(breakdown.byMode.reduce((s, m) => s + m.refunded, 0))}</th>
+                  {showExp && <th>{inr(breakdown.byMode.reduce((s, m) => s + (m.expenses || 0), 0))}</th>}
                   <th>{inr(breakdown.byMode.reduce((s, m) => s + m.net, 0))}</th>
                 </tr>
               </tfoot>
@@ -390,16 +401,18 @@ export default function Reports() {
           <h3>User-wise</h3>
           <table>
             <thead>
-              <tr><th>User</th><th>Bills</th><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Refunded</th><th>Outstanding</th></tr>
+              <tr><th>User</th><th>Bills</th><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Refunded</th>{showExp && <><th>Expenses</th><th title="Collected − Refunded − Expenses">Net in Hand</th></>}<th>Outstanding</th></tr>
             </thead>
             <tbody>
               {breakdown.byUser.map((u) => (
                 <tr key={u.user}>
                   <td>{u.user}</td><td>{u.bills}</td><td>{inr(u.gross)}</td><td>{inr(u.discount)}</td>
-                  <td><strong>{inr(u.net)}</strong></td><td>{inr(u.collected)}</td><td>{inr(u.refunded)}</td><td>{inr(u.outstanding)}</td>
+                  <td><strong>{inr(u.net)}</strong></td><td>{inr(u.collected)}</td><td>{inr(u.refunded)}</td>
+                  {showExp && <><td>{inr(u.expenses)}</td><td><strong>{inr(u.inHand)}</strong></td></>}
+                  <td>{inr(u.outstanding)}</td>
                 </tr>
               ))}
-              {breakdown.byUser.length === 0 && <tr><td colSpan={8}>No bills in this period.</td></tr>}
+              {breakdown.byUser.length === 0 && <tr><td colSpan={showExp ? 10 : 8}>No bills in this period.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -415,10 +428,15 @@ export default function Reports() {
         </div>
         <BarChart data={transactions} valueKey="totalAmount" labelKey="period" />
         <table style={{ marginTop: 12 }}>
-          <thead><tr><th>Period</th><th>Bill Count</th><th>Total Amount</th></tr></thead>
+          <thead><tr><th>Period</th><th>Bill Count</th><th>Total Amount</th>{showExp && <><th>Collected</th><th>Expenses</th><th>Net in Hand</th></>}</tr></thead>
           <tbody>
-            {transactions.map((t) => <tr key={t.period}><td>{t.period}</td><td>{t.billCount}</td><td>{inr(t.totalAmount)}</td></tr>)}
-            {transactions.length === 0 && <tr><td colSpan={3}>No transactions.</td></tr>}
+            {transactions.map((t) => (
+              <tr key={t.period}>
+                <td>{t.period}</td><td>{t.billCount}</td><td>{inr(t.totalAmount)}</td>
+                {showExp && <><td>{inr(t.collected)}</td><td>{inr(t.expenses)}</td><td><strong>{inr(t.inHand)}</strong></td></>}
+              </tr>
+            ))}
+            {transactions.length === 0 && <tr><td colSpan={showExp ? 6 : 3}>No transactions.</td></tr>}
           </tbody>
         </table>
       </div>

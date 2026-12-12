@@ -22,6 +22,7 @@ router.use('/billing-settings', require('./billingSettings.routes'));
 router.use('/lab', require('./lab.routes'));
 router.use('/report-view', require('./reportView.routes'));
 router.use('/reports', require('./report.routes'));
+router.use('/expenses', require('./expense.routes'));
 router.use('/public', require('./publicReport.routes')); // no login - report QR links
 router.use('/app', require('./appDownload.routes').router); // no login - Android app download
 router.use('/tickets', require('./ticket.routes'));

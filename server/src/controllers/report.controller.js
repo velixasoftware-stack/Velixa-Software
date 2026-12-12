@@ -2,7 +2,7 @@ const { Op } = require('sequelize');
 const XLSX = require('xlsx');
 const {
   Bill, BillItem, TestMaster, Sample, Report, Patient, Refund, BillDiscount, DuePayment, Result, ClientUser, ClientLocation,
-  ReferralDoctor, Package,
+  ReferralDoctor, Package, Expense, Client,
 } = require('../models');
 const { locationWhere } = require('../utils/location');
 
@@ -82,10 +82,31 @@ function rangeFor(req, from, to) {
 }
 
 /**
+ * The client's expenses (not cancelled) dated in the range, at the location
+ * the report covers - money paid out of a user's collection, so the reports
+ * take it off that user, its payment mode and the totals.
+ */
+async function expensesFor(req, from, to) {
+  const day = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+  const dateRange = {};
+  if (day(from)) dateRange[Op.gte] = from;
+  if (day(to)) dateRange[Op.lte] = to;
+  return Expense.findAll({
+    where: {
+      clientId: req.user.clientId,
+      cancelledAt: null,
+      ...(Object.getOwnPropertySymbols(dateRange).length ? { expenseDate: dateRange } : {}),
+      ...reportLocationWhere(req),
+    },
+  });
+}
+const expenseSum = (list) => Math.round(list.reduce((s, e) => s + Number(e.amount), 0) * 100) / 100;
+
+/**
  * Bill totals per location for the period - one row per location (zeros
  * included), in the client's location order (Main first).
  */
-async function buildLocationWise(req, range) {
+async function buildLocationWise(req, range, expenses = []) {
   const { clientId } = req.user;
   const [bills, locations] = await Promise.all([
     Bill.findAll({ where: { clientId, ...range }, include: [Refund, BillDiscount] }),
@@ -93,12 +114,12 @@ async function buildLocationWise(req, range) {
   ]);
   const shown = range.locationId ? locations.filter((l) => l.id === range.locationId) : locations;
   const rows = new Map(shown.map((l) => [l.id, {
-    locationId: l.id, location: l.name, isMain: l.isMain, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0,
+    locationId: l.id, location: l.name, isMain: l.isMain, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0, expenses: 0,
   }]));
   for (const b of bills) {
     if (!rows.has(b.locationId)) {
       rows.set(b.locationId, {
-        locationId: b.locationId, location: 'No location', isMain: false, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0,
+        locationId: b.locationId, location: 'No location', isMain: false, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0, expenses: 0,
       });
     }
     const r = rows.get(b.locationId);
@@ -111,14 +132,24 @@ async function buildLocationWise(req, range) {
     r.refunded += refundedTotal(b);
     r.outstanding += dueTotal(b);
   }
+  for (const e of expenses) {
+    if (!rows.has(e.locationId)) {
+      rows.set(e.locationId, {
+        locationId: e.locationId, location: 'No location', isMain: false, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0, expenses: 0,
+      });
+    }
+    rows.get(e.locationId).expenses += Number(e.amount);
+  }
   const round = (n) => Math.round(n * 100) / 100;
-  return [...rows.values()].map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' && k !== 'locationId' && k !== 'bills' ? round(v) : v])));
+  return [...rows.values()]
+    .map((r) => ({ ...r, inHand: r.collected - r.expenses }))
+    .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' && k !== 'locationId' && k !== 'bills' ? round(v) : v])));
 }
 
 // GET /api/reports/location-wise?from=&to=&locationId=
 async function locationWise(req, res) {
   const { from, to } = req.query;
-  return res.json(await buildLocationWise(req, rangeFor(req, from, to)));
+  return res.json(await buildLocationWise(req, rangeFor(req, from, to), await expensesFor(req, from, to)));
 }
 
 // GET /api/reports/transactions?from=&to=&groupBy=day|month
@@ -126,23 +157,45 @@ async function transactions(req, res) {
   const { clientId } = req.user;
   const { from, to, groupBy = 'day' } = req.query;
 
-  const bills = await Bill.findAll({ where: { clientId, ...rangeFor(req, from, to) }, order: [['createdAt', 'ASC']] });
-  const grouped = {};
-  for (const bill of bills) {
-    const key = dateKey(bill.createdAt, groupBy);
-    if (!grouped[key]) grouped[key] = { period: key, billCount: 0, totalAmount: 0 };
-    grouped[key].billCount += 1;
-    grouped[key].totalAmount += Number(bill.totalAmount);
-  }
+  const [bills, expenses] = await Promise.all([
+    Bill.findAll({ where: { clientId, ...rangeFor(req, from, to) }, order: [['createdAt', 'ASC']] }),
+    expensesFor(req, from, to),
+  ]);
+  return res.json(groupTransactions(bills, expenses, groupBy));
+}
 
-  return res.json(Object.values(grouped));
+/** Bills, collection and expenses per day (or month), in date order. */
+function groupTransactions(bills, expenses, groupBy) {
+  const grouped = {};
+  const row = (key) => {
+    if (!grouped[key]) grouped[key] = { period: key, billCount: 0, totalAmount: 0, collected: 0, expenses: 0 };
+    return grouped[key];
+  };
+  for (const bill of bills) {
+    const r = row(dateKey(bill.createdAt, groupBy));
+    r.billCount += 1;
+    r.totalAmount += Number(bill.totalAmount);
+    r.collected += Number(bill.paidAmount);
+  }
+  for (const e of expenses) {
+    const key = groupBy === 'month' ? String(e.expenseDate).slice(0, 7) : String(e.expenseDate);
+    row(key).expenses += Number(e.amount);
+  }
+  const round = (n) => Math.round(n * 100) / 100;
+  return Object.values(grouped)
+    .map((r) => ({ ...r, totalAmount: round(r.totalAmount), collected: round(r.collected), expenses: round(r.expenses), inHand: round(r.collected - r.expenses) }))
+    .sort((a, b) => a.period.localeCompare(b.period));
 }
 
 // GET /api/reports/collection-summary?from=&to=
 async function collectionSummary(req, res) {
   const { clientId } = req.user;
   const { from, to } = req.query;
-  const bills = await Bill.findAll({ where: { clientId, ...rangeFor(req, from, to) }, include: [Refund, BillDiscount] });
+  const [bills, expenses, client] = await Promise.all([
+    Bill.findAll({ where: { clientId, ...rangeFor(req, from, to) }, include: [Refund, BillDiscount] }),
+    expensesFor(req, from, to),
+    Client.findByPk(clientId, { attributes: ['allowExpenses'] }),
+  ]);
   const totalBilled = bills.reduce((s, b) => s + Number(b.totalAmount), 0);
   const totalDiscount = bills.reduce((s, b) => s + Number(b.discount), 0);
   const totalTax = bills.reduce((s, b) => s + Number(b.taxAmount), 0);
@@ -161,6 +214,10 @@ async function collectionSummary(req, res) {
     // Gross (test prices) less the discount given at billing, plus GST.
     netAmount: totalBilled - totalDiscount + totalTax,
     outstanding: bills.reduce((s, b) => s + dueTotal(b), 0),
+    // Paid out of the collection - what's left in hand is collected less expenses.
+    expensesEnabled: !!client?.allowExpenses || expenses.length > 0,
+    totalExpenses: expenseSum(expenses),
+    netInHand: Math.round((totalCollected - expenseSum(expenses)) * 100) / 100,
   });
 }
 
@@ -290,18 +347,18 @@ function actorName(actor) {
  * refunds and post-billing discounts handed back (under the mode they were
  * paid back in).
  */
-async function buildPaymentBreakdown(clientId, range) {
+async function buildPaymentBreakdown(clientId, range, expenses = []) {
   const bills = await Bill.findAll({ where: { clientId, ...range }, include: [Refund, BillDiscount, DuePayment] });
 
   const modes = new Map();
   const mode = (name) => {
-    if (!modes.has(name)) modes.set(name, { mode: name, payments: 0, collected: 0, refunded: 0 });
+    if (!modes.has(name)) modes.set(name, { mode: name, payments: 0, collected: 0, refunded: 0, expenses: 0 });
     return modes.get(name);
   };
   const users = new Map();
   const user = (name) => {
     if (!users.has(name)) {
-      users.set(name, { user: name, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0 });
+      users.set(name, { user: name, bills: 0, gross: 0, discount: 0, tax: 0, net: 0, collected: 0, refunded: 0, outstanding: 0, expenses: 0 });
     }
     return users.get(name);
   };
@@ -344,12 +401,19 @@ async function buildPaymentBreakdown(clientId, range) {
       user(actorName(d.createdBy)).refunded += d.back;
     }
   }
+  // An expense comes off the collection of the user it was taken from, and
+  // off its payment mode (cash paid out leaves less cash in hand).
+  for (const e of expenses) {
+    mode(e.paymentMode || 'Cash').expenses += Number(e.amount);
+    user(e.takenFromUser || 'Unknown').expenses += Number(e.amount);
+  }
 
   const round = (n) => Math.round(n * 100) / 100;
   const byMode = [...modes.values()]
-    .map((m) => ({ ...m, collected: round(m.collected), refunded: round(m.refunded), net: round(m.collected - m.refunded) }))
+    .map((m) => ({ ...m, collected: round(m.collected), refunded: round(m.refunded), expenses: round(m.expenses), net: round(m.collected - m.refunded - m.expenses) }))
     .sort((a, b) => b.net - a.net);
   const byUser = [...users.values()]
+    .map((u) => ({ ...u, inHand: u.collected - u.refunded - u.expenses }))
     .map((u) => Object.fromEntries(Object.entries(u).map(([k, v]) => [k, typeof v === 'number' ? round(v) : v])))
     .sort((a, b) => b.net - a.net || a.user.localeCompare(b.user));
   return { byMode, byUser };
@@ -359,7 +423,7 @@ async function buildPaymentBreakdown(clientId, range) {
 async function paymentBreakdown(req, res) {
   const { clientId } = req.user;
   const { from, to } = req.query;
-  return res.json(await buildPaymentBreakdown(clientId, rangeFor(req, from, to)));
+  return res.json(await buildPaymentBreakdown(clientId, rangeFor(req, from, to), await expensesFor(req, from, to)));
 }
 
 // GET /api/reports/report-status?from=&to=
@@ -381,20 +445,17 @@ async function exportReport(req, res) {
   const { from, to, groupBy = 'day' } = req.query;
   const range = rangeFor(req, from, to);
 
-  const [bills, testItems, samplesWithReport] = await Promise.all([
+  const [bills, testItems, samplesWithReport, expenses] = await Promise.all([
     Bill.findAll({ where: { clientId, ...range }, include: [Patient, Refund, BillDiscount], order: [['createdAt', 'ASC']] }),
     BillItem.findAll({ include: [TestMaster, { model: Bill, where: { clientId, ...range }, attributes: [] }] }),
     Sample.findAll({ where: { clientId, ...range }, include: [Report] }),
+    expensesFor(req, from, to),
   ]);
+  const totalExpenses = expenseSum(expenses);
 
-  const grouped = {};
-  for (const bill of bills) {
-    const key = dateKey(bill.createdAt, groupBy);
-    if (!grouped[key]) grouped[key] = { period: key, billCount: 0, totalAmount: 0 };
-    grouped[key].billCount += 1;
-    grouped[key].totalAmount += Number(bill.totalAmount);
-  }
-  const transactionRows = Object.values(grouped).map((t) => ({ Period: t.period, 'Bill Count': t.billCount, 'Total Amount': t.totalAmount }));
+  const transactionRows = groupTransactions(bills, expenses, groupBy).map((t) => ({
+    Period: t.period, 'Bill Count': t.billCount, 'Total Amount': t.totalAmount, Collected: t.collected, Expenses: t.expenses, 'Net in Hand': t.inHand,
+  }));
 
   const totalRefunded = bills.reduce((s, b) => s + refundedTotal(b), 0);
   const totalPostDiscount = bills.reduce((s, b) => s + postDiscountTotal(b), 0);
@@ -410,6 +471,8 @@ async function exportReport(req, res) {
     'Total Refunded': totalRefunded,
     'Total Post-Billing Discount': totalPostDiscount,
     Outstanding: bills.reduce((s, b) => s + dueTotal(b), 0),
+    Expenses: totalExpenses,
+    'Net in Hand (Collected - Expenses)': bills.reduce((s, b) => s + Number(b.paidAmount), 0) - totalExpenses,
   }];
 
   const outstandingRows = bills
@@ -455,17 +518,21 @@ async function exportReport(req, res) {
     'Collected At': s.collectedAt,
   })));
 
-  const { byMode, byUser } = await buildPaymentBreakdown(clientId, range);
-  const locationRows = (await buildLocationWise(req, range)).map((r) => ({
+  const { byMode, byUser } = await buildPaymentBreakdown(clientId, range, expenses);
+  const locationRows = (await buildLocationWise(req, range, expenses)).map((r) => ({
     Location: r.location + (r.isMain ? ' (Main)' : ''), Bills: r.bills, Gross: r.gross, Discount: r.discount, GST: r.tax,
-    Net: r.net, Collected: r.collected, Refunded: r.refunded, Outstanding: r.outstanding,
+    Net: r.net, Collected: r.collected, Refunded: r.refunded, Outstanding: r.outstanding, Expenses: r.expenses, 'Net in Hand': r.inHand,
   }));
   const modeRows = byMode.map((m) => ({
-    'Payment Mode': m.mode, Payments: m.payments, Collected: m.collected, 'Refunded / Paid Back': m.refunded, Net: m.net,
+    'Payment Mode': m.mode, Payments: m.payments, Collected: m.collected, 'Refunded / Paid Back': m.refunded, Expenses: m.expenses, Net: m.net,
   }));
   const userRows = byUser.map((u) => ({
     User: u.user, Bills: u.bills, Gross: u.gross, Discount: u.discount, GST: u.tax, Net: u.net,
-    Collected: u.collected, 'Refunded / Paid Back': u.refunded, Outstanding: u.outstanding,
+    Collected: u.collected, 'Refunded / Paid Back': u.refunded, Expenses: u.expenses, 'Net in Hand': u.inHand, Outstanding: u.outstanding,
+  }));
+  const expenseRows = [...expenses].sort((a, b) => String(a.expenseDate).localeCompare(String(b.expenseDate))).map((e) => ({
+    Date: e.expenseDate, Category: e.category, Amount: Number(e.amount), 'Payment Mode': e.paymentMode,
+    'Taken From (User)': e.takenFromUser, 'Paid To': e.paidTo || '', Description: e.description || '', 'Entered By': actorName(e.createdBy),
   }));
 
   const workbook = XLSX.utils.book_new();
@@ -474,6 +541,7 @@ async function exportReport(req, res) {
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(userRows.length ? userRows : [{ User: 'No bills' }]), 'User-wise');
   if (locationRows.length) XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(locationRows), 'Location-wise');
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(transactionRows), 'Transactions');
+  if (expenseRows.length) XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(expenseRows), 'Expenses');
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(testRevenueRows), 'Test-wise Revenue');
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(outstandingRows), 'Outstanding');
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(reportStatusRows), 'Report Status');
