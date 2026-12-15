@@ -165,6 +165,17 @@ const Client = sequelize.define('Client', {
   // How the Bill Receipt prints (Chief Admin): A4 sheet, or a thermal roll
   // receipt (80 mm / 58 mm) that prints in one click from Front Desk / Orders.
   billPrintFormat: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'A4' },
+  // Thermal clients: print the thermal receipt by itself right after Generate Bill.
+  autoPrintThermal: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  // Lab automation, each switched on per client by Chief Admin:
+  // autoCollectSample - tests are Collected at registration (no Collect step).
+  // diffCountCheck - differential count % must total 100 before saving.
+  // autoCalculate - calculated parameters (ParameterMaster.formula) fill themselves.
+  // defaultResults - text parameters start with their master default result.
+  autoCollectSample: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  diffCountCheck: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  autoCalculate: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  defaultResults: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
   // once - unique across clients (see utils/barcode.js).
   barcodePrefix: { type: DataTypes.STRING(3), unique: true },
@@ -413,6 +424,17 @@ const ParameterMaster = sequelize.define('ParameterMaster', {
   // apply, and the report prints it as its own block below the test's
   // normal parameter table instead of as a Value/Unit/Range row.
   isInterpretation: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Result entry helpers, each used only by clients Chief Admin switched it on for:
+  // defaultResult - text pre-filled at result entry (e.g. "Pale yellow",
+  //   "Non-reactive"); never a number - a measured value is always typed in.
+  // formula - a calculated parameter (utils/formula.js), e.g. MCH = {14}*10/{15};
+  //   formulaDecimals - how many decimals it is rounded to.
+  // isDifferential - one of a differential count (CBP DLC %): all of a test's
+  //   differential values must add up to 100.
+  defaultResult: { type: DataTypes.TEXT },
+  formula: { type: DataTypes.TEXT },
+  formulaDecimals: { type: DataTypes.INTEGER },
+  isDifferential: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // Display order within its test (1, 2, 3 ...) - result entry and the
   // printed report list parameters in this order. Null = after numbered ones.
   sequence: { type: DataTypes.INTEGER },

@@ -517,7 +517,8 @@ async function updateClient(req, res) {
 
   const {
     clientName, mobile, email, address, salesPerson, marketingPersonPrice, active, allowBillCancellationRefund,
-    qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive, allowOutsourceReports, allowExpenses, billPrintFormat,
+    qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive, allowOutsourceReports, allowExpenses, billPrintFormat, autoPrintThermal,
+    autoCollectSample, diffCountCheck, autoCalculate, defaultResults,
   } = req.body;
 
   let monthlyAmount = client.monthlyAmount;
@@ -553,6 +554,11 @@ async function updateClient(req, res) {
     allowOutsourceReports: allowOutsourceReports ?? client.allowOutsourceReports,
     allowExpenses: allowExpenses ?? client.allowExpenses,
     billPrintFormat: ['A4', 'THERMAL_80', 'THERMAL_58'].includes(billPrintFormat) ? billPrintFormat : client.billPrintFormat,
+    autoPrintThermal: typeof autoPrintThermal === 'boolean' ? autoPrintThermal : client.autoPrintThermal,
+    autoCollectSample: typeof autoCollectSample === 'boolean' ? autoCollectSample : client.autoCollectSample,
+    diffCountCheck: typeof diffCountCheck === 'boolean' ? diffCountCheck : client.diffCountCheck,
+    autoCalculate: typeof autoCalculate === 'boolean' ? autoCalculate : client.autoCalculate,
+    defaultResults: typeof defaultResults === 'boolean' ? defaultResults : client.defaultResults,
   });
   return res.json(client);
 }

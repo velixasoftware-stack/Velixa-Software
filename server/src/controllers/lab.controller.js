@@ -16,6 +16,7 @@ const { outsourceInfo } = require('./outsource.controller');
 const { fastingPostLunchConflict } = require('../utils/testType');
 const { applyClientRanges } = require('../utils/clientRanges');
 const { hiddenKey, hiddenParameterKeys } = require('../utils/hiddenParameters');
+const { evaluateFormula, ageInYears, differentialTotal } = require('../utils/formula');
 
 // A client doing result entry sees every universal parameter plus whatever
 // parameters it added for itself for that test - never another client's own.
@@ -256,7 +257,7 @@ async function enterResults(req, res) {
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
   // A client using the Barcode Received step enters results only once the
   // sample was received at the lab; otherwise straight after collection.
-  const { requireBarcodeReceive } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive'] }) || {};
+  const { requireBarcodeReceive, diffCountCheck } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive', 'diffCountCheck'] }) || {};
   const allowed = requireBarcodeReceive
     ? ['RECEIVED', 'RESULT_ENTERED', 'VERIFIED']
     : ['COLLECTED', 'RECEIVED', 'RESULT_ENTERED', 'VERIFIED'];
@@ -266,6 +267,18 @@ async function enterResults(req, res) {
         ? 'Receive this sample\'s barcode first (Barcode Received), then enter results'
         : 'Sample must be collected before entering results',
     });
+  }
+
+  // Differential count (Chief Admin setting): the % values entered must total 100.
+  if (diffCountCheck && results.length) {
+    const ids = results.map((r) => Number(r.parameterId)).filter(Boolean);
+    const diff = new Set((await ParameterMaster.findAll({ where: { id: ids, isDifferential: true }, attributes: ['id'] })).map((p) => p.id));
+    if (diff.size) {
+      const { entered, total } = differentialTotal(results.filter((r) => diff.has(Number(r.parameterId))).map((r) => r.value));
+      if (entered > 0 && total !== 100) {
+        return res.status(400).json({ message: `Differential count total is ${total}% - it must be exactly 100%` });
+      }
+    }
   }
 
   await saveSampleResults(sample, clientId, results, { remarks, remarksBig });
@@ -279,8 +292,9 @@ async function enterResults(req, res) {
  * sample must include Report and BillItem > Bill > Patient.
  * results: [{ parameterId, value }]; extraUpdate: more Sample fields to set.
  */
-async function saveSampleResults(sample, clientId, results, { remarks, remarksBig, extraUpdate = {} } = {}) {
+async function saveSampleResults(sample, clientId, entered, { remarks, remarksBig, extraUpdate = {} } = {}) {
   const patient = sample.BillItem?.Bill?.Patient;
+  const results = await withCalculatedResults(sample, clientId, entered);
 
   // All parameters, their ranges and the existing results in a handful of
   // queries - not ~10 per parameter (a 20-parameter test was ~200 sequential
@@ -320,6 +334,46 @@ async function saveSampleResults(sample, clientId, results, { remarks, remarksBi
       await sample.Report.update({ status: 'PENDING', verifiedAt: null }, { transaction });
     }
   });
+}
+
+/**
+ * Auto Calculation (Chief Admin setting): every calculated parameter of the
+ * sample's test (ParameterMaster.formula) is worked out here from the values
+ * entered - typed or from the analyzer - and whatever was sent for it is
+ * replaced, so a calculated value always matches its inputs.
+ */
+async function withCalculatedResults(sample, clientId, results) {
+  const client = await Client.findByPk(clientId, { attributes: ['autoCalculate'] });
+  const testId = Number(sample.BillItem?.testId);
+  if (!client?.autoCalculate || !testId) return results;
+  const formulaParams = await ParameterMaster.findAll({
+    where: {
+      active: true,
+      formula: { [Op.ne]: null },
+      [Op.and]: [
+        { [Op.or]: [{ clientId: null }, { clientId }] },
+        { [Op.or]: [{ testId }, { id: { [Op.in]: sequelize.literal(`(SELECT "parameterId" FROM test_parameter_link WHERE "testId" = ${testId})`) } }] },
+      ],
+    },
+  });
+  if (!formulaParams.length) return results;
+
+  const values = new Map();
+  for (const r of await Result.findAll({ where: { sampleId: sample.id }, attributes: ['parameterId', 'value'] })) values.set(r.parameterId, r.value);
+  for (const r of results) values.set(Number(r.parameterId), r.value);
+  const patient = sample.BillItem?.Bill?.Patient;
+  const age = ageInYears(patient?.age, patient?.ageUnit);
+  const calcIds = new Set(formulaParams.map((p) => p.id));
+  // A few passes, so a formula using another calculated value gets its final number.
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const p of formulaParams) values.set(p.id, evaluateFormula(p.formula, (id) => values.get(id), age, p.formulaDecimals ?? 2) ?? '');
+  }
+  const out = results.filter((r) => !calcIds.has(Number(r.parameterId)));
+  for (const p of formulaParams) {
+    const v = values.get(p.id);
+    if (v !== '' || results.some((r) => Number(r.parameterId) === p.id)) out.push({ parameterId: p.id, value: v });
+  }
+  return out;
 }
 
 // POST /api/lab/samples/:id/verify

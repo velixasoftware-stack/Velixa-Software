@@ -66,6 +66,7 @@ export default function FrontDesk() {
   const [bill, setBill] = useState(null);
   const [printFormat, setPrintFormat] = useState('A4'); // Chief Admin: A4 or a thermal roll
   const thermal = isThermal(printFormat);
+  const [autoPrint, setAutoPrint] = useState(false); // Chief Admin: thermal prints by itself after Generate Bill
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
 
@@ -76,6 +77,7 @@ export default function FrontDesk() {
     api.get('/billing-settings').then((r) => {
       setGstPercent(String(r.data.defaultGstPercent ?? 0));
       setPrintFormat(r.data.billPrintFormat || 'A4');
+      setAutoPrint(r.data.autoPrintThermal !== false);
     });
   }, []);
 
@@ -307,6 +309,7 @@ export default function FrontDesk() {
       const { data } = await api.post('/billing/bills', payload);
       const { data: full } = await api.get(`/billing/bills/${data.id}`);
       setBill(full);
+      if (thermal && autoPrint) printThermalReceipt(full, printFormat);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to generate bill');
     } finally {

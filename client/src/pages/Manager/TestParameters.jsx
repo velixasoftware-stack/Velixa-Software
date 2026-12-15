@@ -631,6 +631,7 @@ It will no longer appear on result entry. Reports already released keep their va
             <ParameterDetailsEditor
               apiBase="/test-config"
               param={manageParam}
+              testParams={selectedTest?.ParameterMasters || []}
               isClient
               onSaved={async () => {
                 const data = await loadAll();

@@ -1,5 +1,113 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
+import { formulaError } from '../utils/formula';
+
+// {12} -> [Hemoglobin] so a formula reads in parameter names.
+function readableFormula(formula, params) {
+  const names = new Map(params.map((p) => [p.id, p.parameterName]));
+  return (formula || '').replace(/\{(\d+)\}/g, (m, id) => `[${names.get(Number(id)) || `parameter ${id}`}]`);
+}
+
+/**
+ * Default result, formula (calculated parameter) and differential count flag
+ * of a parameter. Used at result entry only by clients Chief Admin switched
+ * the matching setting on for. A clinic sees a universal parameter's as
+ * read-only - they belong to Chief Admin's master.
+ */
+function ResultEntrySettings({ apiBase, param, testParams, readOnly, onSaved }) {
+  const blank = () => ({
+    defaultResult: param.defaultResult || '', formula: param.formula || '',
+    formulaDecimals: param.formulaDecimals ?? '', isDifferential: !!param.isDifferential,
+  });
+  const [form, setForm] = useState(blank);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { setForm(blank()); setMessage(''); setError(''); }, [param.id, param.defaultResult, param.formula, param.formulaDecimals, param.isDifferential]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const others = testParams.filter((p) => p.id !== param.id && !p.isInterpretation);
+  const problem = form.formula.trim() ? formulaError(form.formula) : null;
+  const changed = form.defaultResult.trim() !== (param.defaultResult || '') || form.formula.trim() !== (param.formula || '')
+    || String(form.formulaDecimals) !== String(param.formulaDecimals ?? '') || form.isDifferential !== !!param.isDifferential;
+
+  function insert(text) {
+    setForm((f) => ({ ...f, formula: `${f.formula}${f.formula && !/[\s(]$/.test(f.formula) ? ' ' : ''}${text}` }));
+  }
+
+  async function save(e) {
+    e.preventDefault();
+    if (problem) { setError(`Formula: ${problem}`); return; }
+    if (param.clientId == null && !window.confirm(`Save result entry settings of "${param.parameterName}" for ALL clients?`)) return;
+    setSaving(true); setError(''); setMessage('');
+    try {
+      const { data } = await api.put(`${apiBase}/parameters/${param.id}`, {
+        defaultResult: form.defaultResult, formula: form.formula, formulaDecimals: form.formulaDecimals, isDifferential: form.isDifferential,
+      });
+      setMessage(data.message || 'Saved');
+      await onSaved();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not save');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (readOnly) {
+    if (!param.defaultResult && !param.formula && !param.isDifferential) return null;
+    return (
+      <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, margin: '0 0 14px', fontSize: 13 }}>
+        <h4 style={{ margin: '0 0 4px' }}>Result Entry Settings <small style={{ color: '#64748b', fontWeight: 400 }}>(set by Chief Admin)</small></h4>
+        {param.defaultResult && <div>Default result: <strong>{param.defaultResult}</strong></div>}
+        {param.formula && <div>Formula: <strong>{readableFormula(param.formula, testParams)}</strong></div>}
+        {param.isDifferential && <div>Part of the differential count (total 100%)</div>}
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={save} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, margin: '0 0 14px' }}>
+      <h4 style={{ margin: '0 0 4px' }}>Result Entry Settings</h4>
+      <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>
+        Used only for clients with the matching option enabled (Chief Admin &gt; Client).
+      </p>
+      {param.isInterpretation || !others.length ? null : (
+        <>
+          <label><span>Formula (calculated parameter - leave empty for a typed-in value)</span>
+            <input value={form.formula} onChange={(e) => setForm((f) => ({ ...f, formula: e.target.value }))} placeholder="Click parameters below, then type * / + - ( ) and numbers" />
+          </label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
+            {others.map((p) => (
+              <button type="button" key={p.id} className="secondary" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => insert(`{${p.id}}`)}>
+                {p.parameterName}
+              </button>
+            ))}
+            <button type="button" className="secondary" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => insert('AGE')} title="Patient age in years">Age</button>
+          </div>
+          {form.formula.trim() && (
+            <p style={{ fontSize: 12, margin: '0 0 6px', color: problem ? '#b91c1c' : '#166534' }}>
+              {problem ? `Formula: ${problem}` : `= ${readableFormula(form.formula, testParams)}`}
+            </p>
+          )}
+          <label style={{ maxWidth: 160 }}><span>Decimals</span>
+            <input type="number" min="0" max="4" value={form.formulaDecimals} onChange={(e) => setForm((f) => ({ ...f, formulaDecimals: e.target.value }))} placeholder="2" />
+          </label>
+        </>
+      )}
+      <label><span>Default Result (text only, e.g. Pale yellow, Negative, Non-reactive)</span>
+        <input value={form.defaultResult} onChange={(e) => setForm((f) => ({ ...f, defaultResult: e.target.value }))} placeholder="Leave empty for none" />
+      </label>
+      {!param.isInterpretation && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+          <input type="checkbox" style={{ width: 16, height: 16 }} checked={form.isDifferential} onChange={(e) => setForm((f) => ({ ...f, isDifferential: e.target.checked }))} />
+          <span>Part of the differential count (e.g. CBP Neutrophils / Lymphocytes / Monocytes / Eosinophils / Basophils %) - all must total 100%</span>
+        </label>
+      )}
+      <button type="submit" disabled={saving || !changed || !!problem} style={{ marginTop: 8 }}>{saving ? 'Saving…' : 'Save Result Entry Settings'}</button>
+      {message && <p style={{ color: '#166534', fontSize: 13, margin: '6px 0 0' }}>{message}</p>}
+      {error && <p className="error-text" style={{ margin: '6px 0 0' }}>{error}</p>}
+    </form>
+  );
+}
 
 /**
  * Name / unit / method of one parameter, editable after it was created.
@@ -10,7 +118,7 @@ import api from '../api/client';
  *   Chief Admin's master keep theirs); "Use Chief Admin's" undoes it.
  * onSaved: reload the screen's data (and the open parameter).
  */
-export default function ParameterDetailsEditor({ apiBase, param, isClient, onSaved }) {
+export default function ParameterDetailsEditor({ apiBase, param, isClient, onSaved, testParams = [] }) {
   const [form, setForm] = useState({ parameterName: '', unit: '', method: '' });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -50,6 +158,7 @@ export default function ParameterDetailsEditor({ apiBase, param, isClient, onSav
   }
 
   return (
+    <>
     <form onSubmit={handleSave} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, margin: '8px 0 14px' }}>
       <h4 style={{ margin: '0 0 4px' }}>Parameter Details</h4>
       <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>
@@ -84,5 +193,7 @@ export default function ParameterDetailsEditor({ apiBase, param, isClient, onSav
       {message && <p style={{ color: '#166534', fontSize: 13, margin: '6px 0 0' }}>{message}</p>}
       {error && <p className="error-text" style={{ margin: '6px 0 0' }}>{error}</p>}
     </form>
+    <ResultEntrySettings apiBase={apiBase} param={param} testParams={testParams} readOnly={labOnly} onSaved={onSaved} />
+    </>
   );
 }

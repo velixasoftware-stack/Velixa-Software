@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import api from '../../api/client';
 import { RemarksContent, parseRemarksTable } from '../../components/Remarks';
 import Sparkline from '../../components/Sparkline';
+import { evaluateFormula, ageInYears, differentialTotal } from '../../utils/formula';
 
 // 'H' above the normal range, 'L' below it, null when in range or not numeric.
 function rangeFlag(value, low, high) {
@@ -65,6 +66,16 @@ function initialValuesFor(sample) {
   return values;
 }
 
+// Default Results (Chief Admin setting): a test opened for the first time
+// starts with each text parameter's master default (e.g. "Pale yellow").
+function startingValuesFor(sample, useDefaults) {
+  const values = initialValuesFor(sample);
+  if (useDefaults && !(sample.Results || []).length) {
+    for (const p of paramsFor(sample)) if (p.defaultResult) values[p.id] = p.defaultResult;
+  }
+  return values;
+}
+
 function formatAge(age, ageUnit) {
   if (age == null || age === '') return '';
   if (ageUnit === 'Months') return `${age}mo`;
@@ -77,7 +88,7 @@ function formatAge(age, ageUnit) {
  * the same screen opens whichever of "Results" or "Verify" was clicked on a
  * test, since both are really "look at this test's values and confirm them".
  */
-export default function ReviewResults({ group, focusSampleId, onClose, onSaved, needReceive = false }) {
+export default function ReviewResults({ group, focusSampleId, onClose, onSaved, needReceive = false, labAuto = {} }) {
   // With the Barcode Received step, a collected sample isn't open for results until it's received.
   const eligibleSamples = useMemo(
     () => group.samples.filter((s) => (needReceive ? ['RECEIVED', 'RESULT_ENTERED', 'VERIFIED'] : ['COLLECTED', 'RECEIVED', 'RESULT_ENTERED', 'VERIFIED']).includes(s.status)),
@@ -86,7 +97,7 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
 
   const [values, setValues] = useState(() => {
     const v = {};
-    for (const s of eligibleSamples) v[s.id] = initialValuesFor(s);
+    for (const s of eligibleSamples) v[s.id] = startingValuesFor(s, labAuto.defaultResults);
     return v;
   });
   const [savedValues] = useState(() => {
@@ -132,14 +143,36 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       .catch(() => {}); // delta is a nice-to-have - entry works without it
   }, [group.billId]);
 
+  const patientAge = ageInYears(group.patient?.age, group.patient?.ageUnit);
+  const isCalc = (p) => !!(labAuto.autoCalculate && p.formula);
+  // The values as they will be saved: typed ones plus, with Auto Calculation,
+  // every calculated parameter worked out from them (the server does the same).
+  function valuesOf(sample) {
+    const vals = { ...(values[sample.id] || {}) };
+    const calc = paramsFor(sample).filter(isCalc);
+    for (let pass = 0; pass < 3 && calc.length; pass += 1) {
+      for (const p of calc) vals[p.id] = evaluateFormula(p.formula, (id) => vals[id], patientAge, p.formulaDecimals ?? 2) ?? '';
+    }
+    return vals;
+  }
+  // Differential Count Check: the entered % of a test's differential parameters.
+  function diffOf(sample) {
+    if (!labAuto.diffCountCheck) return null;
+    const diff = paramsFor(sample).filter((p) => p.isDifferential);
+    if (!diff.length) return null;
+    const vals = valuesOf(sample);
+    return differentialTotal(diff.map((p) => vals[p.id]));
+  }
+
   function enteredCount(sample) {
     const params = requiredParamsFor(sample);
-    const vals = values[sample.id] || {};
+    const vals = valuesOf(sample);
     const filled = params.filter((p) => (vals[p.id] || '').toString().trim() !== '').length;
     return { filled, total: params.length };
   }
 
   function setValue(sampleId, parameterId, value) {
+    setError('');
     setValues((v) => ({ ...v, [sampleId]: { ...v[sampleId], [parameterId]: value } }));
   }
 
@@ -163,10 +196,14 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
   function isComplete(s) {
     const c = enteredCount(s);
     if (c.total === 0) return true; // interpretation-only test
-    return c.filled > 0;
+    // A master default left as it is doesn't count - at least one value must be typed in.
+    const vals = valuesOf(s);
+    return requiredParamsFor(s).some((p) => (vals[p.id] || '').toString().trim() !== ''
+      && !(labAuto.defaultResults && p.defaultResult && vals[p.id] === p.defaultResult && !savedValues[s.id]?.[p.id]));
   }
   function missingParams(s) {
-    return requiredParamsFor(s).filter((p) => (values[s.id]?.[p.id] || '').toString().trim() === '');
+    const vals = valuesOf(s);
+    return requiredParamsFor(s).filter((p) => (vals[p.id] || '').toString().trim() === '');
   }
   // Each checked test is judged on its own: a ready one gets verified even
   // when another checked test has nothing entered yet.
@@ -181,6 +218,11 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
 
   async function handleSubmit() {
     if (busy || checkedSamples.length === 0) return;
+    const badDiff = checkedSamples.map((s) => [s, diffOf(s)]).filter(([, d]) => d && d.entered > 0 && d.total !== 100);
+    if (badDiff.length) {
+      setError(badDiff.map(([s, d]) => `${testNameOf(s)}: differential count total is ${d.total}% - it must be 100%`).join(' · '));
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -192,7 +234,8 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       setStage('saving');
       await Promise.all(checkedSamples.map((s) => {
         const params = paramsFor(s);
-        const results = params.map((p) => ({ parameterId: p.id, value: (values[s.id]?.[p.id] || '').toString() }));
+        const vals = valuesOf(s);
+        const results = params.map((p) => ({ parameterId: p.id, value: (vals[p.id] || '').toString() }));
         const remark = remarks[s.id] || { text: '', big: false };
         return api.post(`/lab/samples/${s.id}/results`, { results, remarks: remark.text, remarksBig: remark.big });
       }));
@@ -229,8 +272,9 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
 
   function hasChanges(sample) {
     if ((remarks[sample.id]?.text || '') !== (savedRemarks[sample.id] || '')) return true;
+    const vals = valuesOf(sample);
     return paramsFor(sample).some(
-      (p) => (values[sample.id]?.[p.id] || '') !== (savedValues[sample.id]?.[p.id] || ''),
+      (p) => (vals[p.id] || '') !== (savedValues[sample.id]?.[p.id] || ''),
     );
   }
 
@@ -317,6 +361,8 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
 
           {checkedSamples.map((sample) => {
             const count = enteredCount(sample);
+            const vals = valuesOf(sample);
+            const diff = diffOf(sample);
             return (
               <div key={sample.id} className="review-section">
                 <div className="review-main-header">
@@ -325,6 +371,14 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                   <span className={`review-badge entered${count.filled === count.total ? '' : ' partial'}`}>
                     {count.filled} / {count.total} Entered
                   </span>
+                  {diff && diff.entered > 0 && (
+                    <span
+                      className={`review-badge ${diff.total === 100 ? 'entered' : 'missing'}`}
+                      title="Differential count - the % values must add up to 100"
+                    >
+                      Differential total: {diff.total}%{diff.total === 100 ? ' ✓' : ' (must be 100%)'}
+                    </span>
+                  )}
                   {count.filled === 0 && count.total > 0 && (
                     <span className="review-badge missing" title="Enter at least one result to verify and release this test">
                       No result entered yet
@@ -342,7 +396,9 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                     <ResultCols />
                     <tbody>
                       {paramsFor(sample).filter((p) => !p.isInterpretation).map((p) => {
-                        const value = values[sample.id]?.[p.id] || '';
+                        const value = vals[p.id] || '';
+                        const calc = isCalc(p);
+                        const fromDefault = labAuto.defaultResults && p.defaultResult && value === p.defaultResult && !savedValues[sample.id]?.[p.id];
                         const flag = rangeFlag(value, p.normalRangeLow, p.normalRangeHigh);
                         const prev = previous[p.id];
                         const delta = deltaOf(value, prev?.value);
@@ -352,16 +408,22 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                             <td className="rt-param">
                               {p.parameterCode && <span className="rt-code">{p.parameterCode}</span>}
                               {p.parameterName}
+                              {labAuto.diffCountCheck && p.isDifferential && <span className="rt-tag diff" title="Part of the differential count (total 100%)">DC</span>}
                             </td>
                             <td className="rt-result">
                               <div className="rt-input">
                                 <input
-                                  className={flag ? 'abnormal' : ''}
+                                  className={`${flag ? 'abnormal' : ''}${calc ? ' rt-calc' : ''}`}
                                   value={value}
+                                  readOnly={calc}
+                                  tabIndex={calc ? -1 : undefined}
+                                  title={calc ? 'Calculated automatically from the other values' : undefined}
                                   onChange={(e) => setValue(sample.id, p.id, e.target.value)}
                                   aria-label={`${p.parameterName} result`}
                                 />
                                 <span className="rt-unit">{p.unit}</span>
+                                {calc && <span className="rt-tag calc" title="Calculated automatically">Auto</span>}
+                                {fromDefault && <span className="rt-tag default" title="Default result from the master - check it or change it">Default</span>}
                                 {flag && <span className={`rt-flag ${flag}`} title={flag === 'H' ? 'Above normal range' : 'Below normal range'}>{flag === 'H' ? '▲ H' : '▼ L'}</span>}
                               </div>
                             </td>

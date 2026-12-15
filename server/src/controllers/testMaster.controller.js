@@ -1,4 +1,5 @@
 const { Op } = require('sequelize');
+const { formulaError, formulaRefs } = require('../utils/formula');
 const XLSX = require('xlsx');
 const {
   sequelize, TestGroup, TestMaster, ParameterMaster, ParameterNormalRange, BillItem, Result,
@@ -686,6 +687,42 @@ async function updateParameterDetails(req, res) {
   const method = clean(req.body.method);
   const description = clean(req.body.description);
 
+  // Result entry helpers (default result / formula / differential count).
+  const helperKeys = ['defaultResult', 'formula', 'formulaDecimals', 'isDifferential'];
+  const helpers = helperKeys.some((k) => req.body[k] !== undefined);
+  if (helpers && clientId && parameter.clientId == null) {
+    return res.status(403).json({ message: 'Default result, formula and differential count of a universal parameter are set by Chief Admin' });
+  }
+  const helperUpdate = {};
+  if (helpers) {
+    const defaultResult = clean(req.body.defaultResult);
+    if (defaultResult !== undefined) {
+      // A default is for text results only - a measured value is always typed in.
+      if (defaultResult && /^[-+]?(\d+\.?\d*|\.\d+)$/.test(defaultResult)) {
+        return res.status(400).json({ message: 'A default result must be text (e.g. "Negative", "Pale yellow") - numeric results are always entered by the technician' });
+      }
+      helperUpdate.defaultResult = defaultResult || null;
+    }
+    const formula = clean(req.body.formula);
+    if (formula !== undefined) {
+      if (formula) {
+        const problem = formulaError(formula);
+        if (problem) return res.status(400).json({ message: `Formula: ${problem}` });
+        const refs = formulaRefs(formula);
+        if (refs.includes(parameter.id)) return res.status(400).json({ message: 'A formula cannot use its own parameter' });
+        const found = await ParameterMaster.count({ where: { id: refs } });
+        if (found !== refs.length) return res.status(400).json({ message: 'The formula uses a parameter that does not exist' });
+      }
+      helperUpdate.formula = formula || null;
+    }
+    if (req.body.formulaDecimals !== undefined) {
+      const d = req.body.formulaDecimals === '' || req.body.formulaDecimals == null ? null : Number(req.body.formulaDecimals);
+      if (d != null && (!Number.isInteger(d) || d < 0 || d > 4)) return res.status(400).json({ message: 'Decimals must be 0 to 4' });
+      helperUpdate.formulaDecimals = d;
+    }
+    if (req.body.isDifferential !== undefined) helperUpdate.isDifferential = !!req.body.isDifferential;
+  }
+
   // A clinic changing a universal parameter: its own version only.
   if (clientId && parameter.clientId == null) {
     const where = { clientId, parameterId: parameter.id };
@@ -721,6 +758,11 @@ async function updateParameterDetails(req, res) {
     return res.status(403).json({ message: 'This parameter belongs to another client' });
   }
   if (name !== undefined && !name) return res.status(400).json({ message: 'Parameter name is required' });
+  if (helpers && name === undefined) {
+    await parameter.update({ ...helperUpdate, updatedBy: by });
+    console.log(`Parameter ${parameter.id} result entry settings set by ${by}: ${JSON.stringify(helperUpdate)}`);
+    return res.json({ message: clientId ? 'Result entry settings saved' : 'Result entry settings saved for all clients', parameter });
+  }
 
   const before = { parameterName: parameter.parameterName, unit: parameter.unit, method: parameter.method };
   await parameter.update({
@@ -728,6 +770,7 @@ async function updateParameterDetails(req, res) {
     ...(unit !== undefined && { unit: unit || null }),
     ...(method !== undefined && { method: method || null }),
     ...(description !== undefined && { description: description || null }),
+    ...helperUpdate,
     updatedBy: by,
   });
   console.log(`Parameter ${parameter.id} edited by ${by}: ${JSON.stringify(before)} -> ${JSON.stringify({ parameterName: parameter.parameterName, unit: parameter.unit, method: parameter.method })}`);

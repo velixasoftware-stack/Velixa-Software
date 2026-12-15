@@ -119,8 +119,12 @@ export default function Laboratory() {
   const [samples, setSamples] = useState([]);
   // Read fresh (not from login), so switching the step on/off applies without signing out.
   const [needReceive, setNeedReceive] = useState(false);
+  const [labAuto, setLabAuto] = useState({}); // Chief Admin: diffCountCheck / autoCalculate / defaultResults
   useEffect(() => {
-    api.get('/billing-settings').then((r) => setNeedReceive(!!r.data.requireBarcodeReceive)).catch(() => {});
+    api.get('/billing-settings').then((r) => {
+      setNeedReceive(!!r.data.requireBarcodeReceive);
+      setLabAuto({ diffCountCheck: !!r.data.diffCountCheck, autoCalculate: !!r.data.autoCalculate, defaultResults: !!r.data.defaultResults });
+    }).catch(() => {});
   }, []);
   const STATUS_TABS = useMemo(() => statusTabs(needReceive), [needReceive]);
   const TAB_STATUSES = useMemo(() => Object.fromEntries(STATUS_TABS.filter((t) => t.statuses).map((t) => [t.key, t.statuses])), [STATUS_TABS]);
@@ -645,6 +649,7 @@ export default function Laboratory() {
         <ReviewResults
           group={reviewGroup}
           needReceive={needReceive}
+          labAuto={labAuto}
           focusSampleId={reviewFocusId}
           onClose={() => setReviewGroup(null)}
           onSaved={(info) => { setReviewGroup(null); setNotice(info?.notice || ''); load(); }}

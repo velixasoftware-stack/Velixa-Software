@@ -99,6 +99,11 @@ export default function ClientDetail() {
       allowOutsourceReports: !!clientRes.data.allowOutsourceReports,
       allowExpenses: !!clientRes.data.allowExpenses,
       billPrintFormat: clientRes.data.billPrintFormat || 'A4',
+      autoPrintThermal: clientRes.data.autoPrintThermal !== false,
+      autoCollectSample: !!clientRes.data.autoCollectSample,
+      diffCountCheck: !!clientRes.data.diffCountCheck,
+      autoCalculate: !!clientRes.data.autoCalculate,
+      defaultResults: !!clientRes.data.defaultResults,
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -493,6 +498,31 @@ export default function ClientDetail() {
               <option value="THERMAL_58">Thermal 58 mm (one-click print)</option>
             </select>
           </label>
+          {(form.billPrintFormat === 'THERMAL_80' || form.billPrintFormat === 'THERMAL_58') && (
+            <label><span>Auto Thermal Print after Generate Bill</span>
+              <select
+                value={form.autoPrintThermal === false ? 'no' : 'yes'}
+                onChange={(e) => setForm((f) => ({ ...f, autoPrintThermal: e.target.value === 'yes' }))}
+                title="Yes: the thermal receipt prints by itself as soon as the bill is generated. From Orders it prints only when the user clicks print."
+              >
+                <option value="yes">Yes - print automatically</option>
+                <option value="no">No - user clicks Thermal Print</option>
+              </select>
+            </label>
+          )}
+          {[
+            ['autoCollectSample', 'Auto Sample Collection (Lab)', 'Tests are marked Collected at registration - no separate Collect step'],
+            ['diffCountCheck', 'Differential Count Check (CBP)', 'Differential count % (parameters ticked as Differential in the master) must total 100 before saving'],
+            ['autoCalculate', 'Auto Calculation (Lab)', 'Calculated parameters (with a Formula in the master, e.g. MCH, LDL, absolute counts) fill themselves'],
+            ['defaultResults', 'Default Results from Master (Lab)', 'Text parameters start with the master Default Result (e.g. Pale yellow / Negative) - the technician checks or changes it'],
+          ].map(([key, label, tip]) => (
+            <label key={key}><span>{label}</span>
+              <select value={form[key] ? 'yes' : 'no'} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value === 'yes' }))} title={tip}>
+                <option value="no">Disabled</option>
+                <option value="yes">Enabled</option>
+              </select>
+            </label>
+          ))}
           <label><span>Barcode Received step (Lab)</span>
             <select
               value={form.requireBarcodeReceive ? 'yes' : 'no'}

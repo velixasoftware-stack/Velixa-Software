@@ -14,6 +14,15 @@ const { fastingPostLunchConflict } = require('../utils/testType');
 const { isBillableForClient } = require('../utils/testStatus');
 const { itemCharges, cancellationSplit, withCharges, round2 } = require('../utils/billCharges');
 const { outsourceStatus } = require('./outsource.controller');
+const { getCurrentActor } = require('../utils/auditContext');
+
+// Auto Sample Collection (Chief Admin, per client): a new test starts as
+// Collected instead of waiting in Pending Collection.
+async function autoCollectFields(clientId) {
+  const client = await Client.findByPk(clientId, { attributes: ['autoCollectSample'] });
+  if (!client?.autoCollectSample) return { status: 'PENDING_COLLECTION' };
+  return { status: 'COLLECTED', collectedAt: new Date(), collectedBy: `${getCurrentActor() || ''} (auto at registration)`.trim() };
+}
 
 /**
  * Next bill number for a client: its Client Code immediately followed by a
@@ -279,6 +288,7 @@ async function createBill(req, res) {
 
       // This client's own barcode series (e.g. ABC0000001) for every test
       // without a barcode typed in at billing.
+      const autoCollect = !!(await Client.findByPk(clientId, { attributes: ['autoCollectSample'], transaction: t }))?.autoCollectSample;
       const autoBarcodes = await nextBarcodes(clientId, lines.filter((l) => !barcodes?.[l.testId]?.toString().trim()).length, t);
       for (const line of lines) {
         const billItem = await BillItem.create({
@@ -293,8 +303,10 @@ async function createBill(req, res) {
           // physically labelled/collected right then - skip straight to
           // COLLECTED so it's ready for result entry instead of sitting in
           // the Pending Collection queue waiting for a separate Collect step.
-          status: manualBarcode ? 'COLLECTED' : 'PENDING_COLLECTION',
-          collectedAt: manualBarcode ? new Date() : null,
+          // Clients with Auto Sample Collection (Chief Admin) skip it too.
+          status: manualBarcode || autoCollect ? 'COLLECTED' : 'PENDING_COLLECTION',
+          collectedAt: manualBarcode || autoCollect ? new Date() : null,
+          collectedBy: autoCollect ? `${getCurrentActor() || ''} (auto at registration)`.trim() : null,
         }, { transaction: t });
 
         await Report.create({ sampleId: sample.id, status: 'PENDING' }, { transaction: t });
@@ -369,7 +381,8 @@ async function addBillItem(req, res) {
     }, { transaction: t });
 
     const sample = await Sample.create({
-      clientId, billItemId: billItem.id, locationId: bill.locationId, barcode: (await nextBarcodes(clientId, 1, t))[0], status: 'PENDING_COLLECTION',
+      clientId, billItemId: billItem.id, locationId: bill.locationId, barcode: (await nextBarcodes(clientId, 1, t))[0],
+      ...(await autoCollectFields(clientId)),
     }, { transaction: t });
     await Report.create({ sampleId: sample.id, status: 'PENDING' }, { transaction: t });
 
@@ -842,6 +855,12 @@ async function getBillingSettings(req, res) {
     allowOutsourceReports: client.allowOutsourceReports, // set by Chief Admin only
     allowExpenses: client.allowExpenses, // set by Chief Admin only
     billPrintFormat: client.billPrintFormat || 'A4', // set by Chief Admin only
+    autoPrintThermal: client.autoPrintThermal !== false, // set by Chief Admin only
+    // Lab automation - set by Chief Admin only.
+    autoCollectSample: !!client.autoCollectSample,
+    diffCountCheck: !!client.diffCountCheck,
+    autoCalculate: !!client.autoCalculate,
+    defaultResults: !!client.defaultResults,
   });
 }
 

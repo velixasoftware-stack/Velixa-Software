@@ -784,6 +784,7 @@ This cannot be undone.`)) return;
             <ParameterDetailsEditor
               apiBase="/admin/masters"
               param={manageParam}
+              testParams={selectedTest?.ParameterMasters || []}
               isClient={false}
               onSaved={async () => {
                 const data = await load();
