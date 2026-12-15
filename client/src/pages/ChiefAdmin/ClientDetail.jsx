@@ -7,12 +7,9 @@ import { SCREEN_CATALOG } from '../../components/Layout';
 import { calculatePlanAmount } from '../../utils/pricing';
 import { useAuth } from '../../context/AuthContext';
 
-// Chief Admin - Automatic Lab Processing & Result Entry: one ON/OFF per client.
-// Results always come from measured values or validated formulas - nothing
-// here fills in a numeric result by itself.
-const LAB_SWITCHES = [
-  ['autoCollectSample', 'Automatic sample collection', 'Tests are marked Collected at registration - no separate Collect step'],
-  ['autoBarcode', 'Automatic barcode generation', 'On: each test gets the next barcode of this client. Off: the barcode must be scanned or typed for every test at billing'],
+// The detailed result entry switches - shown, and used, only for a client
+// with Auto Result Entry enabled (see server utils/labSettings.js).
+const RESULT_ENTRY_SWITCHES = [
   ['showRefRange', 'Automatic reference range display', 'Result entry shows the normal range for the patient (age / gender) next to each value'],
   ['autoCalculate', 'Automatic derived result calculation', 'Parameters with a Formula in the master (MCH, MCHC, LDL, absolute counts...) are calculated from the entered values'],
   ['prevResultCompare', 'Previous result comparison', 'Result entry shows the same patient\'s earlier values of the same parameter (within the history check period)'],
@@ -25,33 +22,67 @@ const LAB_SWITCHES = [
   ['requireVerification', 'Mandatory result verification', 'Results stay "Result entered" until ANOTHER user (pathologist) verifies them - the person who entered cannot verify'],
 ];
 
-function LabAutomationSettings({ form, setForm, readOnly }) {
+function OnOff({ form, setForm, readOnly, name, label }) {
   return (
-    <fieldset style={{ gridColumn: '1 / -1', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
-      <legend style={{ fontWeight: 600, padding: '0 6px' }}>Lab Automation &amp; Result Entry (this client)</legend>
-      <table className="table" style={{ margin: 0 }}>
-        <thead><tr><th>Feature</th><th style={{ width: 130 }}>ON / OFF</th></tr></thead>
-        <tbody>
-          {LAB_SWITCHES.map(([key, label, tip]) => (
-            <tr key={key}>
-              <td><strong>{label}</strong><div style={{ fontSize: 12, color: '#64748b' }}>{tip}</div></td>
-              <td>
-                <select value={form[key] ? 'yes' : 'no'} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value === 'yes' }))} aria-label={label}>
-                  <option value="yes">Enabled</option>
-                  <option value="no">Disabled</option>
-                </select>
-              </td>
-            </tr>
-          ))}
-          <tr>
-            <td><strong>History check period (days)</strong><div style={{ fontSize: 12, color: '#64748b' }}>How far back previous results of the same patient and test are compared (default 400)</div></td>
-            <td><input type="number" min="1" max="3650" value={form.historyDays} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, historyDays: e.target.value }))} aria-label="History check period in days" /></td>
-          </tr>
-        </tbody>
-      </table>
-    </fieldset>
+    <select value={form[name] ? 'yes' : 'no'} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value === 'yes' }))} aria-label={label}>
+      <option value="no">Disabled</option>
+      <option value="yes">Enabled</option>
+    </select>
   );
 }
+
+// Chief Admin - two master options per client. Disabled = the client works
+// exactly as before; enabled = its detailed switches appear and apply.
+// Results always come from measured values or validated formulas.
+function LabAutomationSettings({ form, setForm, readOnly }) {
+  const hint = { fontSize: 12, color: '#64748b' };
+  const sub = { paddingLeft: 24 };
+  return (
+    <>
+      <label><span>Auto Sample Collection (Lab)</span>
+        <OnOff form={form} setForm={setForm} readOnly={readOnly} name="autoCollectSample" label="Auto Sample Collection" />
+      </label>
+      <label><span>Auto Result Entry (Lab)</span>
+        <OnOff form={form} setForm={setForm} readOnly={readOnly} name="autoResultEntry" label="Auto Result Entry" />
+      </label>
+      {(form.autoCollectSample || form.autoResultEntry) && (
+        <fieldset style={{ gridColumn: '1 / -1', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
+          <legend style={{ fontWeight: 600, padding: '0 6px' }}>Lab automation options (this client)</legend>
+          <table className="table" style={{ margin: 0 }}>
+            <thead><tr><th>Feature</th><th style={{ width: 130 }}>ON / OFF</th></tr></thead>
+            <tbody>
+              {form.autoCollectSample && (
+                <>
+                  <tr><td colSpan={2}><strong>Auto Sample Collection</strong><div style={hint}>Tests are marked Collected at registration - no separate Collect step</div></td></tr>
+                  <tr>
+                    <td style={sub}><strong>Automatic barcode generation</strong><div style={hint}>On: each test gets the next barcode of this client. Off: the barcode must be scanned or typed for every test at billing</div></td>
+                    <td><OnOff form={form} setForm={setForm} readOnly={readOnly} name="autoBarcode" label="Automatic barcode generation" /></td>
+                  </tr>
+                </>
+              )}
+              {form.autoResultEntry && (
+                <>
+                  <tr><td colSpan={2}><strong>Auto Result Entry</strong><div style={hint}>Only the options enabled below apply to this client</div></td></tr>
+                  {RESULT_ENTRY_SWITCHES.map(([key, label, tip]) => (
+                    <tr key={key}>
+                      <td style={sub}><strong>{label}</strong><div style={hint}>{tip}</div></td>
+                      <td><OnOff form={form} setForm={setForm} readOnly={readOnly} name={key} label={label} /></td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td style={sub}><strong>History check period (days)</strong><div style={hint}>How far back previous results of the same patient and test are compared (default 400)</div></td>
+                    <td><input type="number" min="1" max="3650" value={form.historyDays} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, historyDays: e.target.value }))} aria-label="History check period in days" /></td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </fieldset>
+      )}
+    </>
+  );
+}
+
 
 const AUDIT_KINDS = { SETTING: 'Settings', RESULT: 'Result changes', RANGE: 'Reference ranges' };
 
@@ -197,6 +228,7 @@ export default function ClientDetail() {
       diffCountCheck: !!clientRes.data.diffCountCheck,
       autoCalculate: !!clientRes.data.autoCalculate,
       defaultResults: !!clientRes.data.defaultResults,
+      autoResultEntry: !!clientRes.data.autoResultEntry,
       autoBarcode: clientRes.data.autoBarcode !== false,
       showRefRange: clientRes.data.showRefRange !== false,
       abnormalFlags: clientRes.data.abnormalFlags !== false,

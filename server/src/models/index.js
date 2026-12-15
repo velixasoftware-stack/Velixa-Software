@@ -185,6 +185,10 @@ const Client = sequelize.define('Client', {
   // sameResultWarning - warns when a value typed exactly repeats the patient's previous result.
   // ageBasedRanges / genderBasedRanges - pick the normal range row by age / gender.
   // requireVerification - results stay "Result entered" until a different user verifies them.
+  // Auto Result Entry - the master option: the result entry switches below
+  // (and diffCountCheck / autoCalculate / defaultResults) apply only while it is
+  // on; off = result entry exactly as before. See utils/labSettings.js.
+  autoResultEntry: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   autoBarcode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   showRefRange: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   abnormalFlags: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },

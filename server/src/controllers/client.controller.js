@@ -8,7 +8,8 @@ const { getCurrentActor } = require('../utils/auditContext');
 // Chief Admin > client > Lab Automation: the per-client ON/OFF switches
 // (see the Client model) with the label the change history shows.
 const LAB_SETTINGS = {
-  autoCollectSample: 'Automatic sample collection',
+  autoCollectSample: 'Auto sample collection',
+  autoResultEntry: 'Auto result entry',
   autoBarcode: 'Automatic barcode generation',
   showRefRange: 'Automatic reference range display',
   autoCalculate: 'Automatic derived result calculation',

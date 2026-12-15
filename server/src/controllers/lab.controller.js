@@ -7,12 +7,12 @@ const {
 const { locationWhere } = require('../utils/location');
 const { buildParameterInsight } = require('../utils/trendInsights');
 const { resolveNormalRange, printedRangeText, rangeOptions } = require('../utils/normalRange');
+const { loadLabSettings } = require('../utils/labSettings');
 
 // A client's Age-/Gender-based Reference Range switches (Chief Admin), as
 // resolveNormalRange options - read once per request path, not per parameter.
 async function clientRangeOptions(clientId) {
-  const client = await Client.findByPk(clientId, { attributes: ['ageBasedRanges', 'genderBasedRanges'] });
-  return rangeOptions(client);
+  return rangeOptions(await loadLabSettings(clientId));
 }
 // The gender the printed range text goes by: none when gender-based ranges are off.
 const textGender = (gender, opts) => (opts.useGender ? gender : null);
@@ -268,7 +268,8 @@ async function enterResults(req, res) {
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
   // A client using the Barcode Received step enters results only once the
   // sample was received at the lab; otherwise straight after collection.
-  const { requireBarcodeReceive, diffCountCheck } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive', 'diffCountCheck'] }) || {};
+  const { requireBarcodeReceive } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive'] }) || {};
+  const { diffCountCheck } = await loadLabSettings(clientId);
   const allowed = requireBarcodeReceive
     ? ['RECEIVED', 'RESULT_ENTERED', 'VERIFIED']
     : ['COLLECTED', 'RECEIVED', 'RESULT_ENTERED', 'VERIFIED'];
@@ -363,7 +364,7 @@ async function saveSampleResults(sample, clientId, entered, { remarks, remarksBi
  * replaced, so a calculated value always matches its inputs.
  */
 async function withCalculatedResults(sample, clientId, results) {
-  const client = await Client.findByPk(clientId, { attributes: ['autoCalculate'] });
+  const client = await loadLabSettings(clientId);
   const testId = Number(sample.BillItem?.testId);
   if (!client?.autoCalculate || !testId) return results;
   const formulaParams = await ParameterMaster.findAll({
@@ -406,7 +407,7 @@ async function verifySample(req, res) {
   }
   // Mandatory Result Verification (Chief Admin): results are checked by a
   // second person - whoever entered (or last changed) them cannot verify them.
-  const { requireVerification } = await Client.findByPk(clientId, { attributes: ['requireVerification'] }) || {};
+  const { requireVerification } = await loadLabSettings(clientId);
   if (requireVerification && sample.resultEnteredBy && sample.resultEnteredBy === getCurrentActor()) {
     return res.status(403).json({ message: 'Results must be verified by another user (pathologist) - you entered them' });
   }
@@ -912,10 +913,10 @@ async function getPreviousResults(req, res) {
   if (!bill) return res.status(404).json({ message: 'Bill not found' });
   // Chief Admin: Previous Result Comparison on/off, and how far back it looks
   // (History Check Period, 400 days unless changed).
-  const settings = await Client.findByPk(clientId, { attributes: ['prevResultCompare', 'historyDays'] });
-  if (settings && settings.prevResultCompare === false) return res.json({});
-  const historyDays = Number(settings?.historyDays) > 0 ? Number(settings.historyDays) : 400;
-  const since = new Date(new Date(bill.createdAt).getTime() - historyDays * 24 * 60 * 60 * 1000);
+  // historyDays null (Auto Result Entry off) = the whole history, as before.
+  const settings = await loadLabSettings(clientId);
+  if (!settings.prevResultCompare) return res.json({});
+  const since = settings.historyDays ? new Date(new Date(bill.createdAt).getTime() - settings.historyDays * 24 * 60 * 60 * 1000) : new Date(0);
 
   // The bill's parameters: each test's own plus those *assigned* to it from
   // another test (e.g. a shared Hemoglobin) - same set result entry shows.

@@ -18,9 +18,9 @@ function rangeFlag(value, low, high) {
 
 // With Critical limits set on the parameter (Masters): 'CL' / 'CH' beyond
 // them, else the normal-range 'L' / 'H'. null when in range or not numeric.
-function resultFlag(value, p) {
+function resultFlag(value, p, withCritical) {
   const v = Number(value);
-  if (value !== '' && value != null && !Number.isNaN(v)) {
+  if (withCritical && value !== '' && value != null && !Number.isNaN(v)) {
     const cl = p.criticalLow != null && p.criticalLow !== '' ? Number(p.criticalLow) : NaN;
     const ch = p.criticalHigh != null && p.criticalHigh !== '' ? Number(p.criticalHigh) : NaN;
     if (!Number.isNaN(cl) && v < cl) return 'CL';
@@ -457,7 +457,7 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                         const calc = isCalc(p);
                         const fromDefault = labAuto.defaultResults && p.defaultResult && value === p.defaultResult && !savedValues[sample.id]?.[p.id];
                         // Abnormal Flags / Reference Range Display: Chief Admin switches (on unless switched off).
-                        const flag = labAuto.abnormalFlags === false ? null : resultFlag(value, p);
+                        const flag = labAuto.abnormalFlags === false ? null : resultFlag(value, p, !!labAuto.criticalFlags);
                         const showRange = labAuto.showRefRange !== false;
                         const prev = previous[p.id];
                         const delta = deltaOf(value, prev?.value);

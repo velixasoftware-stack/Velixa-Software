@@ -189,6 +189,14 @@ async function start() {
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "isDifferential" BOOLEAN NOT NULL DEFAULT false',
     // More lab automation switches + critical limits - see Client / ParameterMaster.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "autoBarcode" BOOLEAN NOT NULL DEFAULT true',
+    // Auto Result Entry master option. Added once: clients that already used
+    // auto calculation / differential check / default results keep them on.
+    `DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'client' AND column_name = 'autoResultEntry') THEN
+        ALTER TABLE client ADD COLUMN "autoResultEntry" BOOLEAN NOT NULL DEFAULT false;
+        UPDATE client SET "autoResultEntry" = true WHERE "diffCountCheck" OR "autoCalculate" OR "defaultResults";
+      END IF;
+    END $$`,
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "showRefRange" BOOLEAN NOT NULL DEFAULT true',
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "abnormalFlags" BOOLEAN NOT NULL DEFAULT true',
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "prevResultCompare" BOOLEAN NOT NULL DEFAULT true',

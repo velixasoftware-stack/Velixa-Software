@@ -15,6 +15,7 @@ const { isBillableForClient } = require('../utils/testStatus');
 const { itemCharges, cancellationSplit, withCharges, round2 } = require('../utils/billCharges');
 const { outsourceStatus } = require('./outsource.controller');
 const { getCurrentActor } = require('../utils/auditContext');
+const { loadLabSettings, effectiveLabSettings } = require('../utils/labSettings');
 
 // Auto Sample Collection (Chief Admin, per client): a new test starts as
 // Collected instead of waiting in Pending Collection.
@@ -238,7 +239,7 @@ async function createBill(req, res) {
   }
   // Automatic Barcode Generation off (Chief Admin): every test needs its tube's
   // barcode typed or scanned at billing - none is generated.
-  if ((await Client.findByPk(clientId, { attributes: ['autoBarcode'] }))?.autoBarcode === false) {
+  if (!(await loadLabSettings(clientId)).autoBarcode) {
     const missing = lines.filter((l) => !barcodes?.[l.testId]?.toString().trim());
     if (missing.length) {
       const names = (await TestMaster.findAll({ where: { id: missing.map((l) => l.testId) }, attributes: ['testName'] })).map((t) => t.testName);
@@ -368,7 +369,7 @@ async function addBillItem(req, res) {
   if (!testId) return res.status(400).json({ message: 'testId is required' });
   // Automatic Barcode Generation off (Chief Admin): the new test's barcode is typed in.
   const manualBarcode = req.body.barcode?.toString().trim() || null;
-  if (!manualBarcode && (await Client.findByPk(clientId, { attributes: ['autoBarcode'] }))?.autoBarcode === false) {
+  if (!manualBarcode && !(await loadLabSettings(clientId)).autoBarcode) {
     return res.status(400).json({ code: 'BARCODE_REQUIRED', message: 'Scan or type the barcode for this test (automatic barcodes are off)' });
   }
   if (manualBarcode && await Sample.findOne({ where: { barcode: manualBarcode } })) {
@@ -874,18 +875,9 @@ async function getBillingSettings(req, res) {
     allowExpenses: client.allowExpenses, // set by Chief Admin only
     billPrintFormat: client.billPrintFormat || 'A4', // set by Chief Admin only
     autoPrintThermal: client.autoPrintThermal !== false, // set by Chief Admin only
-    // Lab automation - set by Chief Admin only.
-    autoCollectSample: !!client.autoCollectSample,
-    diffCountCheck: !!client.diffCountCheck,
-    autoCalculate: !!client.autoCalculate,
-    defaultResults: !!client.defaultResults,
-    autoBarcode: client.autoBarcode !== false,
-    showRefRange: client.showRefRange !== false,
-    abnormalFlags: client.abnormalFlags !== false,
-    prevResultCompare: client.prevResultCompare !== false,
-    historyDays: client.historyDays || 400,
-    sameResultWarning: !!client.sameResultWarning,
-    requireVerification: !!client.requireVerification,
+    // Lab automation - set by Chief Admin only; what this client actually gets
+    // (a master option switched off = the previous behaviour).
+    ...effectiveLabSettings(client),
   });
 }
 
