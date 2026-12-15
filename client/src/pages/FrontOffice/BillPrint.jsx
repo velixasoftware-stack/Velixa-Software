@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import api from '../../api/client';
 import BillReceiptSheet from '../../components/BillReceiptSheet';
 import ShareButton from '../../components/ShareButton';
-import { isThermal, printThermalReceipt, ThermalPreview } from '../../components/ThermalReceipt';
+import { isThermal, printThermalReceipt } from '../../components/ThermalReceipt';
 
 export default function BillPrint() {
   const { billId } = useParams();
@@ -28,11 +28,12 @@ export default function BillPrint() {
         <Link to="/app/orders">&larr; Back to Orders</Link>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <ShareButton apiPath={`/billing/bills/${billId}/share`} />
-          <button onClick={() => (thermal ? printThermalReceipt(bill, format) : window.print())}>Print Bill</button>
+          {thermal && <button onClick={() => printThermalReceipt(bill, format)}>Thermal Print</button>}
+          <button className={thermal ? 'secondary' : undefined} onClick={() => window.print()}>{thermal ? 'Print Bill (A4)' : 'Print Bill'}</button>
         </div>
       </div>
 
-      {thermal ? <ThermalPreview bill={bill} format={format} /> : <BillReceiptSheet bill={bill} />}
+      <BillReceiptSheet bill={bill} />
     </div>
   );
 }

@@ -64,10 +64,9 @@ export default function Orders() {
     setBills(data);
     return data;
   }
-  // Thermal receipt clients print the bill in one click, without the Print Bill page.
+  // Thermal receipt clients get a separate one-click Thermal Print, next to the normal A4 Print Bill.
   const [printingBillId, setPrintingBillId] = useState(null);
-  async function printBill(b) {
-    if (!isThermal(settings?.billPrintFormat)) { navigate(`/app/billing/print/${b.id}`); return; }
+  async function printThermal(b) {
     setPrintingBillId(b.id);
     try {
       const { data } = await api.get(`/billing/bills/${b.id}`);
@@ -416,9 +415,14 @@ export default function Orders() {
                   <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => navigate(`/app/orders/${b.id}/edit`)}>
                     <Icon name="edit" size={15} />
                   </button>
-                  <button className="icon-btn" title="Print Bill" aria-label="Print Bill" disabled={printingBillId === b.id} onClick={() => printBill(b)}>
+                  <button className="icon-btn" title="Print Bill (A4)" aria-label="Print Bill" onClick={() => navigate(`/app/billing/print/${b.id}`)}>
                     <Icon name="print" size={15} />
                   </button>
+                  {isThermal(settings?.billPrintFormat) && (
+                    <button className="icon-btn thermal-btn" title="Thermal Print" aria-label="Thermal Print" disabled={printingBillId === b.id} onClick={() => printThermal(b)}>
+                      <Icon name="print" size={15} /><span className="thermal-btn-tag">T</span>
+                    </button>
+                  )}
                   <button className="icon-btn" title="Print Report" aria-label="Print Report" disabled={!anyReleased} onClick={() => navigate(`/app/report/${b.id}`)}>
                     <Icon name="reports" size={15} />
                   </button>

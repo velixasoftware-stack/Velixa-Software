@@ -5,7 +5,7 @@ import BillReceiptSheet from '../../components/BillReceiptSheet';
 import ShareButton from '../../components/ShareButton';
 import ReferralDoctorPicker from '../../components/ReferralDoctorPicker';
 import PatientTitleSelect from '../../components/PatientTitleSelect';
-import { isThermal, printThermalReceipt, ThermalPreview } from '../../components/ThermalReceipt';
+import { isThermal, printThermalReceipt } from '../../components/ThermalReceipt';
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -338,11 +338,12 @@ export default function FrontDesk() {
     return (
       <div>
         <div className="no-print" style={{ marginBottom: 16, display: 'flex', gap: 8 }}>
-          <button onClick={() => (thermal ? printThermalReceipt(bill, printFormat) : window.print())}>Print Bill</button>
+          {thermal && <button onClick={() => printThermalReceipt(bill, printFormat)}>Thermal Print</button>}
+          <button className={thermal ? 'secondary' : undefined} onClick={() => window.print()}>{thermal ? 'Print Bill (A4)' : 'Print Bill'}</button>
           <ShareButton apiPath={`/billing/bills/${bill.id}/share`} />
           <button className="secondary" onClick={startNewBill}>New Bill</button>
         </div>
-        {thermal ? <ThermalPreview bill={bill} format={printFormat} /> : <BillReceiptSheet bill={bill} />}
+        <BillReceiptSheet bill={bill} />
       </div>
     );
   }

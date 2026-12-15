@@ -128,7 +128,6 @@ export default function ThermalReceipt({ bill }) {
 function thermalCss(widthMm) {
   const fs = widthMm <= 58 ? 11 : 12;
   return `
-@page { size: ${widthMm}mm auto; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #fff; }
 body { width: ${widthMm}mm; padding: 2mm ${widthMm <= 58 ? 1.5 : 3}mm 6mm; color: #000;
@@ -159,13 +158,19 @@ export function printThermalReceipt(bill, format) {
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Bill ${bill.billNo}</title><style>${thermalCss(widthMm)}</style></head><body>${renderToStaticMarkup(<ThermalReceipt bill={bill} />)}</body></html>`;
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${widthMm + 10}mm;height:10px;border:0;`;
   document.body.appendChild(frame);
   const doc = frame.contentWindow.document;
   doc.open();
   doc.write(html);
   doc.close();
   const go = () => {
+    // The page must be the roll's width and exactly as long as the receipt;
+    // without a real size the browser falls back to A4.
+    const heightMm = Math.ceil((doc.documentElement.scrollHeight * 25.4) / 96) + 4;
+    const page = doc.createElement('style');
+    page.textContent = `@page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }`;
+    doc.head.appendChild(page);
     frame.contentWindow.focus();
     frame.contentWindow.print();
     setTimeout(() => frame.remove(), 60000);
