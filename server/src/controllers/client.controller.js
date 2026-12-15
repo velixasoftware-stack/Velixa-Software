@@ -1,8 +1,26 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const {
-  Client, ClientSubscription, ClientUser, ClientLocation, Role, ChiefAdmin, Bill, ClientPayment, sequelize,
+  Client, ClientSubscription, ClientUser, ClientLocation, Role, ChiefAdmin, Bill, ClientPayment, sequelize, LabAuditLog,
 } = require('../models');
+const { getCurrentActor } = require('../utils/auditContext');
+
+// Chief Admin > client > Lab Automation: the per-client ON/OFF switches
+// (see the Client model) with the label the change history shows.
+const LAB_SETTINGS = {
+  autoCollectSample: 'Automatic sample collection',
+  autoBarcode: 'Automatic barcode generation',
+  showRefRange: 'Automatic reference range display',
+  autoCalculate: 'Automatic derived result calculation',
+  prevResultCompare: 'Previous result comparison',
+  sameResultWarning: 'Same-result warning',
+  diffCountCheck: 'CBC differential calculation check',
+  ageBasedRanges: 'Age-based reference ranges',
+  genderBasedRanges: 'Gender-based reference ranges',
+  abnormalFlags: 'Automatic abnormal flags',
+  defaultResults: 'Default text results from master',
+  requireVerification: 'Mandatory result verification',
+};
 const { SALES_ROLES } = require('../utils/roles');
 const { activeLocations, resolveLoginLocation, locationInfo } = require('../utils/location');
 const { Op, fn, col } = require('sequelize');
@@ -518,8 +536,27 @@ async function updateClient(req, res) {
   const {
     clientName, mobile, email, address, salesPerson, marketingPersonPrice, active, allowBillCancellationRefund,
     qrPaymentRequired, monthlyAmount: monthlyAmountOverride, requireBarcodeReceive, allowOutsourceReports, allowExpenses, billPrintFormat, autoPrintThermal,
-    autoCollectSample, diffCountCheck, autoCalculate, defaultResults,
   } = req.body;
+
+  // Lab automation switches: only real booleans change a setting; every change is logged.
+  const labUpdate = {};
+  for (const key of Object.keys(LAB_SETTINGS)) {
+    if (typeof req.body[key] === 'boolean') labUpdate[key] = req.body[key];
+  }
+  if (req.body.historyDays !== undefined && req.body.historyDays !== '') {
+    const days = Number(req.body.historyDays);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) return res.status(400).json({ message: 'History check period must be 1 to 3650 days' });
+    labUpdate.historyDays = days;
+  }
+  const by = getCurrentActor();
+  const labChanges = Object.entries(labUpdate)
+    .filter(([key, value]) => client[key] !== value)
+    .map(([key, value]) => ({
+      clientId: client.id, kind: 'SETTING', field: LAB_SETTINGS[key] || 'History check period (days)',
+      oldValue: typeof value === 'boolean' ? (client[key] ? 'ON' : 'OFF') : String(client[key]),
+      newValue: typeof value === 'boolean' ? (value ? 'ON' : 'OFF') : String(value),
+      changedBy: by,
+    }));
 
   let monthlyAmount = client.monthlyAmount;
   let marketingFee = client.marketingPersonPrice;
@@ -555,12 +592,20 @@ async function updateClient(req, res) {
     allowExpenses: allowExpenses ?? client.allowExpenses,
     billPrintFormat: ['A4', 'THERMAL_80', 'THERMAL_58'].includes(billPrintFormat) ? billPrintFormat : client.billPrintFormat,
     autoPrintThermal: typeof autoPrintThermal === 'boolean' ? autoPrintThermal : client.autoPrintThermal,
-    autoCollectSample: typeof autoCollectSample === 'boolean' ? autoCollectSample : client.autoCollectSample,
-    diffCountCheck: typeof diffCountCheck === 'boolean' ? diffCountCheck : client.diffCountCheck,
-    autoCalculate: typeof autoCalculate === 'boolean' ? autoCalculate : client.autoCalculate,
-    defaultResults: typeof defaultResults === 'boolean' ? defaultResults : client.defaultResults,
+    ...labUpdate,
   });
+  if (labChanges.length) await LabAuditLog.bulkCreate(labChanges);
   return res.json(client);
+}
+
+// GET /api/clients/:id/lab-audit?kind=SETTING|RESULT|RANGE
+// The client's lab change history (newest first, last 300): its automation
+// settings, results changed after saving, and its own normal range rows.
+async function getLabAuditLog(req, res) {
+  const where = { clientId: req.params.id };
+  if (['SETTING', 'RESULT', 'RANGE'].includes(req.query.kind)) where.kind = req.query.kind;
+  const rows = await LabAuditLog.findAll({ where, order: [['createdAt', 'DESC']], limit: 300 });
+  return res.json(rows);
 }
 
 // GET /api/clients/marketing-persons  (any Chief-Admin type - used by the Sales Person picker)
@@ -627,6 +672,7 @@ async function backfillSystemUsers() {
 }
 
 module.exports = {
+  getLabAuditLog,
   createClient, listClients, getClient, updateClient, getClientRevenue, listMarketingPersons, createInitialSubscription, currentMonthRange,
   generateClientCode, previewNextClientCode, backfillSystemUsers, impersonateClient, mintSystemUserSession,
 };

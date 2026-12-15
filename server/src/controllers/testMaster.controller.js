@@ -688,7 +688,7 @@ async function updateParameterDetails(req, res) {
   const description = clean(req.body.description);
 
   // Result entry helpers (default result / formula / differential count).
-  const helperKeys = ['defaultResult', 'formula', 'formulaDecimals', 'isDifferential'];
+  const helperKeys = ['defaultResult', 'formula', 'formulaDecimals', 'isDifferential', 'criticalLow', 'criticalHigh'];
   const helpers = helperKeys.some((k) => req.body[k] !== undefined);
   if (helpers && clientId && parameter.clientId == null) {
     return res.status(403).json({ message: 'Default result, formula and differential count of a universal parameter are set by Chief Admin' });
@@ -721,6 +721,16 @@ async function updateParameterDetails(req, res) {
       helperUpdate.formulaDecimals = d;
     }
     if (req.body.isDifferential !== undefined) helperUpdate.isDifferential = !!req.body.isDifferential;
+    // Critical (panic) limits - numbers only; blank = none.
+    for (const key of ['criticalLow', 'criticalHigh']) {
+      if (req.body[key] === undefined) continue;
+      const v = clean(req.body[key]);
+      if (v && !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(v)) return res.status(400).json({ message: 'Critical limits must be numbers' });
+      helperUpdate[key] = v || null;
+    }
+    const cl = helperUpdate.criticalLow !== undefined ? helperUpdate.criticalLow : parameter.criticalLow;
+    const ch = helperUpdate.criticalHigh !== undefined ? helperUpdate.criticalHigh : parameter.criticalHigh;
+    if (cl != null && ch != null && Number(cl) >= Number(ch)) return res.status(400).json({ message: 'Critical low must be below critical high' });
   }
 
   // A clinic changing a universal parameter: its own version only.

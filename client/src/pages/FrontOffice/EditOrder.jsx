@@ -64,7 +64,15 @@ export default function EditOrder() {
     setError('');
     setAddingTestId(testId);
     try {
-      await api.post(`/billing/bills/${billId}/items`, { testId });
+      try {
+        await api.post(`/billing/bills/${billId}/items`, { testId });
+      } catch (err) {
+        // Automatic barcodes switched off for this client: ask for the tube's barcode.
+        if (err.response?.data?.code !== 'BARCODE_REQUIRED') throw err;
+        const barcode = window.prompt('Scan or type the barcode for this test:')?.trim();
+        if (!barcode) throw err;
+        await api.post(`/billing/bills/${billId}/items`, { testId, barcode });
+      }
       setTestQuery('');
       await load();
     } catch (err) {

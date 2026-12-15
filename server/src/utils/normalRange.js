@@ -24,8 +24,12 @@ function normalizeGender(gender) {
   return GENDER_ALIASES[g] || g;
 }
 
-function resolveNormalRange(parameter, age, gender, ageUnit) {
-  const rules = parameter.ParameterNormalRanges || [];
+// opts (Chief Admin, per client): useAge false = only rows without an age band
+// apply; useGender false = only rows for All. See rangeOptions().
+function resolveNormalRange(parameter, age, gender, ageUnit, { useAge = true, useGender = true } = {}) {
+  const rules = (parameter.ParameterNormalRanges || [])
+    .filter((r) => useAge || (r.ageMin == null && r.ageMax == null))
+    .filter((r) => useGender || ['all', 'any'].includes(normalizeGender(r.gender || 'all')));
   const normalizedGender = normalizeGender(gender);
   const ageInDays = toDays(age, ageUnit || 'Years');
 
@@ -66,4 +70,9 @@ function printedRangeText(parameter, gender, resolved) {
   return pick(parameter.normalRangeText);
 }
 
-module.exports = { resolveNormalRange, printedRangeText };
+// A client's Age-/Gender-based Reference Range switches, as resolveNormalRange options.
+function rangeOptions(client) {
+  return { useAge: client?.ageBasedRanges !== false, useGender: client?.genderBasedRanges !== false };
+}
+
+module.exports = { resolveNormalRange, printedRangeText, rangeOptions };

@@ -176,6 +176,24 @@ const Client = sequelize.define('Client', {
   diffCountCheck: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   autoCalculate: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   defaultResults: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // More lab automation (Chief Admin > client > Lab Automation). The "true"
+  // defaults keep what every client already had before these switches existed.
+  // autoBarcode - barcodes are generated at billing; off = every test needs one typed/scanned.
+  // showRefRange / abnormalFlags - result entry shows the patient's normal range / Low-High-Critical flags.
+  // prevResultCompare - the patient's earlier results of the same parameter
+  //   (last historyDays days) are shown at result entry for comparison.
+  // sameResultWarning - warns when a value typed exactly repeats the patient's previous result.
+  // ageBasedRanges / genderBasedRanges - pick the normal range row by age / gender.
+  // requireVerification - results stay "Result entered" until a different user verifies them.
+  autoBarcode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  showRefRange: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  abnormalFlags: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  prevResultCompare: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  historyDays: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 400 },
+  sameResultWarning: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  ageBasedRanges: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  genderBasedRanges: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  requireVerification: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // 3-letter start of this client's sample barcodes (ABC0000001 ...), assigned
   // once - unique across clients (see utils/barcode.js).
   barcodePrefix: { type: DataTypes.STRING(3), unique: true },
@@ -435,6 +453,10 @@ const ParameterMaster = sequelize.define('ParameterMaster', {
   formula: { type: DataTypes.TEXT },
   formulaDecimals: { type: DataTypes.INTEGER },
   isDifferential: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Critical (panic) limits: a value below criticalLow / above criticalHigh is
+  // flagged Critical at result entry (clients with Abnormal Flags on).
+  criticalLow: { type: DataTypes.STRING },
+  criticalHigh: { type: DataTypes.STRING },
   // Display order within its test (1, 2, 3 ...) - result entry and the
   // printed report list parameters in this order. Null = after numbered ones.
   sequence: { type: DataTypes.INTEGER },
@@ -778,6 +800,20 @@ const LabInterfaceLog = sequelize.define('LabInterfaceLog', {
   detail: { type: DataTypes.TEXT },
   ...AUDIT_FIELDS,
 }, { tableName: 'lab_interface_log', indexes: [{ fields: ['clientId', 'createdAt'] }] });
+
+// Who changed what, and when: a client's lab automation settings (SETTING),
+// a saved result value changed later (RESULT) and normal range master rows
+// (RANGE). clientId null = a Chief Admin (universal) range row.
+const LabAuditLog = sequelize.define('LabAuditLog', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  clientId: { type: DataTypes.INTEGER },
+  kind: { type: DataTypes.STRING(16), allowNull: false }, // SETTING | RESULT | RANGE
+  entityId: { type: DataTypes.INTEGER }, // sample id / range row id
+  field: { type: DataTypes.STRING },
+  oldValue: { type: DataTypes.TEXT },
+  newValue: { type: DataTypes.TEXT },
+  changedBy: { type: DataTypes.STRING },
+}, { tableName: 'lab_audit_log', updatedAt: false, indexes: [{ fields: ['clientId', 'kind', 'createdAt'] }] });
 
 // ===== REFERRAL DOCTOR COMMISSION ===========================================
 // A clinic's commission for a referral doctor: testId null = the doctor's
@@ -1266,8 +1302,51 @@ sequelize.addHook('beforeBulkUpdate', (options) => {
   }
 });
 
+// Reference Range Master history: every change to a normal range row is kept
+// in lab_audit_log (kind RANGE), whichever screen or import made it.
+function describeRange(r) {
+  if (!r) return null;
+  const age = r.ageMin == null && r.ageMax == null ? 'any age'
+    : `${r.ageMin ?? 0} ${r.ageUnit || 'Years'} - ${r.ageMax ?? '∞'} ${r.ageMaxUnit || r.ageUnit || 'Years'}`;
+  const range = r.rangeText || `${r.normalRangeLow ?? ''} - ${r.normalRangeHigh ?? ''}`;
+  return `${r.gender || 'All'}, ${age}: ${range}`;
+}
+function logRange(rows, options) {
+  return LabAuditLog.bulkCreate(rows.map((row) => ({ kind: 'RANGE', changedBy: getCurrentActor(), ...row })), { transaction: options?.transaction, hooks: false });
+}
+ParameterNormalRange.addHook('afterCreate', (r, options) => logRange([{
+  clientId: r.clientId, entityId: r.id, field: `Parameter ${r.parameterId}`, newValue: describeRange(r),
+}], options));
+ParameterNormalRange.addHook('afterUpdate', (r, options) => {
+  const before = describeRange({ ...r.get(), ...r.previous() });
+  const after = describeRange(r);
+  if (before === after) return null;
+  return logRange([{ clientId: r.clientId, entityId: r.id, field: `Parameter ${r.parameterId}`, oldValue: before, newValue: after }], options);
+});
+ParameterNormalRange.addHook('afterDestroy', (r, options) => logRange([{
+  clientId: r.clientId, entityId: r.id, field: `Parameter ${r.parameterId}`, oldValue: describeRange(r),
+}], options));
+// Imports / copies write many rows at once - one line per parameter, not per row.
+ParameterNormalRange.addHook('afterBulkCreate', (rows, options) => {
+  const byParam = new Map();
+  for (const r of rows) byParam.set(`${r.clientId ?? ''}:${r.parameterId}`, [...(byParam.get(`${r.clientId ?? ''}:${r.parameterId}`) || []), r]);
+  return logRange([...byParam.values()].map((list) => ({
+    clientId: list[0].clientId, field: `Parameter ${list[0].parameterId}`, newValue: list.map(describeRange).join(' | '),
+  })), options);
+});
+ParameterNormalRange.addHook('beforeBulkDestroy', async (options) => {
+  const rows = await ParameterNormalRange.findAll({ where: options.where, transaction: options.transaction });
+  if (!rows.length) return;
+  const byParam = new Map();
+  for (const r of rows) byParam.set(`${r.clientId ?? ''}:${r.parameterId}`, [...(byParam.get(`${r.clientId ?? ''}:${r.parameterId}`) || []), r]);
+  await logRange([...byParam.values()].map((list) => ({
+    clientId: list[0].clientId, field: `Parameter ${list[0].parameterId}`, oldValue: list.map(describeRange).join(' | '),
+  })), options);
+});
+
 module.exports = {
   sequelize,
+  LabAuditLog,
   ChiefAdmin,
   NotificationSetting,
   NotificationTemplate,

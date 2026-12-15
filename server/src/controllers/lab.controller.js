@@ -2,11 +2,20 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const {
   sequelize, Sample, BillItem, TestMaster, ParameterMaster, Result, Report, Bill, Patient, Client,
-  ReferralDoctor, Payor, ClientUser, ClientParameterTrend, ClientTestSpecimen,
+  ReferralDoctor, Payor, ClientUser, ClientParameterTrend, ClientTestSpecimen, LabAuditLog,
 } = require('../models');
 const { locationWhere } = require('../utils/location');
 const { buildParameterInsight } = require('../utils/trendInsights');
-const { resolveNormalRange, printedRangeText } = require('../utils/normalRange');
+const { resolveNormalRange, printedRangeText, rangeOptions } = require('../utils/normalRange');
+
+// A client's Age-/Gender-based Reference Range switches (Chief Admin), as
+// resolveNormalRange options - read once per request path, not per parameter.
+async function clientRangeOptions(clientId) {
+  const client = await Client.findByPk(clientId, { attributes: ['ageBasedRanges', 'genderBasedRanges'] });
+  return rangeOptions(client);
+}
+// The gender the printed range text goes by: none when gender-based ranges are off.
+const textGender = (gender, opts) => (opts.useGender ? gender : null);
 const { sendEmail, sendWhatsApp } = require('../utils/notify');
 const { queueReportReadyIfComplete } = require('../utils/clientNotify');
 const { buildReportPdf } = require('../utils/reportPdf');
@@ -89,11 +98,12 @@ function mergeSampleParameters(sampleJson, hiddenKeys) {
 
 // rangesAttached: the caller already ran attachNormalRanges over these
 // samples' parameters in one go (listSamples) - skip the per-sample lookup.
-async function withResolvedRanges(sampleJson, hidden, { rangesAttached = false } = {}) {
+async function withResolvedRanges(sampleJson, hidden, { rangesAttached = false, rangeOpts } = {}) {
   const patient = sampleJson.BillItem?.Bill?.Patient;
   const age = patient?.age;
   const gender = patient?.gender;
   const ageUnit = patient?.ageUnit;
+  const opts = rangeOpts || await clientRangeOptions(sampleJson.clientId);
 
   if (!rangesAttached) mergeSampleParameters(sampleJson, hidden || await hiddenParameterKeys(sampleJson.clientId));
 
@@ -101,11 +111,11 @@ async function withResolvedRanges(sampleJson, hidden, { rangesAttached = false }
   if (Array.isArray(params) && params.length > 0) {
     if (!rangesAttached) await attachNormalRanges(params, sampleJson.clientId);
     for (const p of params) {
-      const resolved = resolveNormalRange(p, age, gender, ageUnit);
+      const resolved = resolveNormalRange(p, age, gender, ageUnit, opts);
       p.normalRangeLow = resolved.normalRangeLow;
       p.normalRangeHigh = resolved.normalRangeHigh;
       // Result entry shows the same gender-wise Normal Range text the report prints.
-      p.normalRangeText = printedRangeText(p, gender, resolved);
+      p.normalRangeText = printedRangeText(p, textGender(gender, opts), resolved);
     }
   }
   return sampleJson;
@@ -126,7 +136,8 @@ async function listSamples(req, res) {
   const jsons = samples.map((s) => s.toJSON());
   jsons.forEach((j) => mergeSampleParameters(j, hidden));
   await attachNormalRanges(jsons.flatMap((j) => j.BillItem?.TestMaster?.ParameterMasters || []), clientId);
-  const withRanges = await Promise.all(jsons.map((j) => withResolvedRanges(j, hidden, { rangesAttached: true })));
+  const rangeOpts = await clientRangeOptions(clientId);
+  const withRanges = await Promise.all(jsons.map((j) => withResolvedRanges(j, hidden, { rangesAttached: true, rangeOpts })));
   // canRevoke: released and still inside the revoke window - the lab screen
   // offers Revoke only for these (the server re-checks on revoke anyway).
   for (const s of withRanges) s.canRevoke = !revokeBlockReason(s) && !s.BillItem?.Bill?.outsourceLabId;
@@ -306,23 +317,32 @@ async function saveSampleResults(sample, clientId, entered, { remarks, remarksBi
   const paramById = new Map(parameters.map((p) => [p.id, p]));
   const existing = ids.length ? await Result.findAll({ where: { sampleId: sample.id, parameterId: ids } }) : [];
   const existingByParam = new Map(existing.map((r) => [r.parameterId, r]));
+  const rangeOpts = await clientRangeOptions(clientId);
 
   await sequelize.transaction(async (transaction) => {
     const toCreate = [];
+    const changes = []; // audit log: a saved value changed later
     for (const r of results) {
       const parameter = paramById.get(Number(r.parameterId));
       if (!parameter) continue;
-      const range = resolveNormalRange(parameter, patient?.age, patient?.gender, patient?.ageUnit);
+      const range = resolveNormalRange(parameter, patient?.age, patient?.gender, patient?.ageUnit, rangeOpts);
       const isAbnormal = isOutOfRange(r.value, range.normalRangeLow, range.normalRangeHigh);
       const record = existingByParam.get(parameter.id);
       if (!record) {
         toCreate.push({ sampleId: sample.id, parameterId: parameter.id, value: r.value, isAbnormal });
         existingByParam.set(parameter.id, { value: r.value }); // a repeated parameterId in one request isn't created twice
       } else if (record.update && record.value !== r.value) {
+        if ((record.value ?? '').toString().trim() !== '') {
+          changes.push({
+            clientId, kind: 'RESULT', entityId: sample.id, field: `${sample.barcode || ''} ${parameter.parameterName}`.trim(),
+            oldValue: record.value, newValue: r.value, changedBy: getCurrentActor(),
+          });
+        }
         await record.update({ value: r.value, isAbnormal }, { transaction }); // eslint-disable-line no-await-in-loop
       }
     }
     if (toCreate.length) await Result.bulkCreate(toCreate, { transaction });
+    if (changes.length) await LabAuditLog.bulkCreate(changes, { transaction });
 
     const update = { ...extraUpdate, status: 'RESULT_ENTERED', resultEnteredAt: new Date(), resultEnteredBy: getCurrentActor() };
     if (remarks !== undefined) {
@@ -383,6 +403,12 @@ async function verifySample(req, res) {
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
   if (sample.status !== 'RESULT_ENTERED') {
     return res.status(400).json({ message: 'Results must be entered before verification' });
+  }
+  // Mandatory Result Verification (Chief Admin): results are checked by a
+  // second person - whoever entered (or last changed) them cannot verify them.
+  const { requireVerification } = await Client.findByPk(clientId, { attributes: ['requireVerification'] }) || {};
+  if (requireVerification && sample.resultEnteredBy && sample.resultEnteredBy === getCurrentActor()) {
+    return res.status(403).json({ message: 'Results must be verified by another user (pathologist) - you entered them' });
   }
 
   await sample.update({ status: 'VERIFIED' });
@@ -547,6 +573,7 @@ async function buildBillReport(bill) {
   const age = bill.Patient?.age;
   const gender = bill.Patient?.gender;
   const ageUnit = bill.Patient?.ageUnit;
+  const rangeOpts = await clientRangeOptions(clientId);
   await attachNormalRanges(releasedSamples.flatMap((s) => s.Results.map((r) => r.ParameterMaster)), clientId);
 
   // A signature for a set of released tests: whoever released the most recent
@@ -575,7 +602,7 @@ async function buildBillReport(bill) {
     // Signature of whoever released this test - used when the report is printed test-wise (one test per page).
     doctor: signatureFor([s]),
     parameters: sortResultsByParameter(s.Results.filter(hasValue)).map((r) => {
-      const range = resolveNormalRange(r.ParameterMaster, age, gender, ageUnit);
+      const range = resolveNormalRange(r.ParameterMaster, age, gender, ageUnit, rangeOpts);
       return {
         parameterCode: r.ParameterMaster.parameterCode,
         parameterName: r.ParameterMaster.parameterName,
@@ -584,7 +611,7 @@ async function buildBillReport(bill) {
         method: r.ParameterMaster.method || null, // testing method (this clinic's own label if set), printed under the parameter name
         normalRangeLow: range.normalRangeLow,
         normalRangeHigh: range.normalRangeHigh,
-        normalRangeText: printedRangeText(r.ParameterMaster, gender, range), // the matching age/gender row's text (or the parameter's), printed instead of low - high when set
+        normalRangeText: printedRangeText(r.ParameterMaster, textGender(gender, rangeOpts), range), // the matching age/gender row's text (or the parameter's), printed instead of low - high when set
         isAbnormal: r.isAbnormal,
         isInterpretation: r.ParameterMaster.isInterpretation,
       };
@@ -678,6 +705,7 @@ async function shareReport(req, res) {
   const age = bill.Patient?.age;
   const gender = bill.Patient?.gender;
   const ageUnit = bill.Patient?.ageUnit;
+  const rangeOpts = await clientRangeOptions(bill.clientId);
   await attachNormalRanges(samples.flatMap((s) => s.Results.map((r) => r.ParameterMaster)), clientId);
 
   const lines = samples.map((s) => {
@@ -686,9 +714,9 @@ async function shareReport(req, res) {
       if (r.ParameterMaster.isInterpretation) {
         return `  ${r.ParameterMaster.parameterName}: ${r.value}`;
       }
-      const range = resolveNormalRange(r.ParameterMaster, age, gender, ageUnit);
+      const range = resolveNormalRange(r.ParameterMaster, age, gender, ageUnit, rangeOpts);
       const flag = r.isAbnormal ? ' (abnormal)' : '';
-      return `  ${r.ParameterMaster.parameterName}: ${r.value} ${r.ParameterMaster.unit || ''} (Normal: ${printedRangeText(r.ParameterMaster, bill.Patient?.gender, range) || `${range.normalRangeLow}-${range.normalRangeHigh}`})${flag}`;
+      return `  ${r.ParameterMaster.parameterName}: ${r.value} ${r.ParameterMaster.unit || ''} (Normal: ${printedRangeText(r.ParameterMaster, textGender(bill.Patient?.gender, rangeOpts), range) || `${range.normalRangeLow}-${range.normalRangeHigh}`})${flag}`;
     }).join('\n');
     const remarksLine = s.remarks ? `\n  Remarks: ${s.remarks.replace(/\t/g, ' | ')}` : '';
     return `${testLine}\n${paramLines}${remarksLine}`;
@@ -882,6 +910,12 @@ async function getPreviousResults(req, res) {
   const { clientId } = req.user;
   const bill = await Bill.findOne({ where: { id: req.params.billId, clientId } });
   if (!bill) return res.status(404).json({ message: 'Bill not found' });
+  // Chief Admin: Previous Result Comparison on/off, and how far back it looks
+  // (History Check Period, 400 days unless changed).
+  const settings = await Client.findByPk(clientId, { attributes: ['prevResultCompare', 'historyDays'] });
+  if (settings && settings.prevResultCompare === false) return res.json({});
+  const historyDays = Number(settings?.historyDays) > 0 ? Number(settings.historyDays) : 400;
+  const since = new Date(new Date(bill.createdAt).getTime() - historyDays * 24 * 60 * 60 * 1000);
 
   // The bill's parameters: each test's own plus those *assigned* to it from
   // another test (e.g. a shared Hemoglobin) - same set result entry shows.
@@ -916,7 +950,7 @@ async function getPreviousResults(req, res) {
       required: true,
       where: { clientId, status: 'RELEASED' },
       include: [
-        { model: BillItem, required: true, include: [{ model: Bill, required: true, where: { patientId: bill.patientId, id: { [Op.ne]: bill.id }, createdAt: { [Op.lt]: bill.createdAt } } }] },
+        { model: BillItem, required: true, include: [{ model: Bill, required: true, where: { patientId: bill.patientId, id: { [Op.ne]: bill.id }, createdAt: { [Op.lt]: bill.createdAt, [Op.gte]: since } } }] },
         { model: Report, required: true },
       ],
     }],
@@ -990,7 +1024,7 @@ async function getBillTrendReport(req, res) {
       if (current) Object.assign(current, { value: result.value, isAbnormal: result.isAbnormal });
       // The report shows the last TREND_VISITS visits, this one included.
       const history = fullHistory.slice(-TREND_VISITS);
-      const range = resolveNormalRange(param, bill.Patient?.age, bill.Patient?.gender, bill.Patient?.ageUnit);
+      const range = resolveNormalRange(param, bill.Patient?.age, bill.Patient?.gender, bill.Patient?.ageUnit, await clientRangeOptions(clientId));
       parameters.push({
         barcode: sample.barcode, // ties the row to its test on the report (printed right under that test)
         testName: sample.BillItem.TestMaster.testName,

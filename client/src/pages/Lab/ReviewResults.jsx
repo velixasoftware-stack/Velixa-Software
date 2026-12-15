@@ -16,6 +16,32 @@ function rangeFlag(value, low, high) {
   return null;
 }
 
+// With Critical limits set on the parameter (Masters): 'CL' / 'CH' beyond
+// them, else the normal-range 'L' / 'H'. null when in range or not numeric.
+function resultFlag(value, p) {
+  const v = Number(value);
+  if (value !== '' && value != null && !Number.isNaN(v)) {
+    const cl = p.criticalLow != null && p.criticalLow !== '' ? Number(p.criticalLow) : NaN;
+    const ch = p.criticalHigh != null && p.criticalHigh !== '' ? Number(p.criticalHigh) : NaN;
+    if (!Number.isNaN(cl) && v < cl) return 'CL';
+    if (!Number.isNaN(ch) && v > ch) return 'CH';
+  }
+  return rangeFlag(value, p.normalRangeLow, p.normalRangeHigh);
+}
+const FLAG_LABEL = {
+  H: ['▲ H', 'High - above normal range'],
+  L: ['▼ L', 'Low - below normal range'],
+  CH: ['▲▲ CRITICAL', 'Critical high - above the critical limit'],
+  CL: ['▼▼ CRITICAL', 'Critical low - below the critical limit'],
+};
+
+// Same-result warning: a typed number that exactly repeats the patient's
+// previous value of the parameter (text results such as "Negative" repeat normally).
+function sameAsPrevious(value, prev) {
+  const v = (value ?? '').toString().trim();
+  return !!(prev && v !== '' && !Number.isNaN(Number(v)) && v === (prev.value ?? '').toString().trim());
+}
+
 function formatShortDate(iso) {
   return iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' }) : '';
 }
@@ -223,6 +249,21 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       setError(badDiff.map(([s, d]) => `${testNameOf(s)}: differential count total is ${d.total}% - it must be 100%`).join(' · '));
       return;
     }
+    // Mandatory Result Verification (Chief Admin): a test is saved only when
+    // something changed - saving makes you its "entered by", and only another
+    // user may then verify it. Unchanged tests entered by someone else are
+    // just verified (or, already verified, released).
+    const strict = !!labAuto.requireVerification;
+    const toSave = strict ? checkedSamples.filter((s) => hasChanges(s) || !['RESULT_ENTERED', 'VERIFIED'].includes(s.status)) : checkedSamples;
+    if (labAuto.sameResultWarning) {
+      const repeats = toSave.flatMap((s) => {
+        const vals = valuesOf(s);
+        return requiredParamsFor(s)
+          .filter((p) => !isCalc(p) && vals[p.id] !== savedValues[s.id]?.[p.id] && sameAsPrevious(vals[p.id], previous[p.id]))
+          .map((p) => `${testNameOf(s)} - ${p.parameterName}: ${vals[p.id]} (previous ${formatShortDate(previous[p.id].date)})`);
+      });
+      if (repeats.length && !window.confirm(`These results exactly match this patient's previous result:\n\n${repeats.join('\n')}\n\nPlease re-check them against the analyzer / worksheet. Save anyway?`)) return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -232,7 +273,7 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       // feedback. The stage label below keeps the button honest about what's
       // still happening while it works.
       setStage('saving');
-      await Promise.all(checkedSamples.map((s) => {
+      await Promise.all(toSave.map((s) => {
         const params = paramsFor(s);
         const vals = valuesOf(s);
         const results = params.map((p) => ({ parameterId: p.id, value: (vals[p.id] || '').toString() }));
@@ -244,7 +285,24 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       // any that were already VERIFIED - so every complete one is verified
       // again here, or it would silently drop out of the release step.
       const failed = [];
-      if (readySamples.length > 0) {
+      const notes = [];
+      if (strict) {
+        const saved = new Set(toSave.map((s) => s.id));
+        const awaiting = readySamples.filter((s) => saved.has(s.id));
+        const toVerify = readySamples.filter((s) => !saved.has(s.id) && s.status === 'RESULT_ENTERED');
+        const toRelease = readySamples.filter((s) => !saved.has(s.id) && s.status === 'VERIFIED');
+        if (toVerify.length) {
+          setStage('verifying');
+          await Promise.all(toVerify.map((s) => api.post(`/lab/samples/${s.id}/verify`)
+            .catch((err) => { failed.push(`${testNameOf(s)}: ${err.response?.data?.message || 'could not verify'}`); })));
+        }
+        if (toRelease.length) {
+          setStage('releasing');
+          await Promise.all(toRelease.map((s) => api.post(`/lab/samples/${s.id}/release`)
+            .catch((err) => { failed.push(`${testNameOf(s)}: ${err.response?.data?.message || 'could not release'}`); })));
+        }
+        if (awaiting.length) notes.push(`Saved - waiting for verification by another user (pathologist): ${awaiting.map(testNameOf).join(', ')}.`);
+      } else if (readySamples.length > 0) {
         setStage('verifying');
         await Promise.all(readySamples.map((s) => api.post(`/lab/samples/${s.id}/verify`)
           .catch((err) => { failed.push(`${testNameOf(s)}: ${err.response?.data?.message || 'could not verify'}`); })));
@@ -256,7 +314,6 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
       }
 
       // Tell the main screen what happened, so nothing is silently left behind.
-      const notes = [];
       if (incompleteSamples.length > 0) {
         notes.push(`Saved but NOT verified - no result entered yet for: ${incompleteSamples.map(testNameOf).join(', ')}.`);
       }
@@ -399,12 +456,15 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                         const value = vals[p.id] || '';
                         const calc = isCalc(p);
                         const fromDefault = labAuto.defaultResults && p.defaultResult && value === p.defaultResult && !savedValues[sample.id]?.[p.id];
-                        const flag = rangeFlag(value, p.normalRangeLow, p.normalRangeHigh);
+                        // Abnormal Flags / Reference Range Display: Chief Admin switches (on unless switched off).
+                        const flag = labAuto.abnormalFlags === false ? null : resultFlag(value, p);
+                        const showRange = labAuto.showRefRange !== false;
                         const prev = previous[p.id];
                         const delta = deltaOf(value, prev?.value);
+                        const repeated = labAuto.sameResultWarning && !calc && value !== savedValues[sample.id]?.[p.id] && sameAsPrevious(value, prev);
                         const hasRange = p.normalRangeLow != null && p.normalRangeLow !== '' && p.normalRangeHigh != null && p.normalRangeHigh !== '';
                         return (
-                          <tr key={p.id} className={flag ? 'abnormal-row' : ''}>
+                          <tr key={p.id} className={flag ? `abnormal-row${flag.startsWith('C') ? ' critical-row' : ''}` : ''}>
                             <td className="rt-param">
                               {p.parameterCode && <span className="rt-code">{p.parameterCode}</span>}
                               {p.parameterName}
@@ -424,10 +484,11 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                                 <span className="rt-unit">{p.unit}</span>
                                 {calc && <span className="rt-tag calc" title="Calculated automatically">Auto</span>}
                                 {fromDefault && <span className="rt-tag default" title="Default result from the master - check it or change it">Default</span>}
-                                {flag && <span className={`rt-flag ${flag}`} title={flag === 'H' ? 'Above normal range' : 'Below normal range'}>{flag === 'H' ? '▲ H' : '▼ L'}</span>}
+                                {flag && <span className={`rt-flag ${flag}`} title={FLAG_LABEL[flag][1]}>{FLAG_LABEL[flag][0]}</span>}
+                                {repeated && <span className="rt-tag same" title="Exactly the same as this patient's previous result - re-check it">Same as previous</span>}
                               </div>
                             </td>
-                            <td className="rt-range" data-label="Normal">{p.normalRangeText?.trim() ? <span style={{ whiteSpace: 'pre-wrap' }}>{p.normalRangeText}</span> : (hasRange ? `${p.normalRangeLow} – ${p.normalRangeHigh}` : '—')}{!p.normalRangeText?.trim() && hasRange && p.unit ? <span className="rt-unit"> {p.unit}</span> : null}</td>
+                            <td className="rt-range" data-label="Normal">{!showRange ? <span className="rt-none">—</span> : p.normalRangeText?.trim() ? <span style={{ whiteSpace: 'pre-wrap' }}>{p.normalRangeText}</span> : (hasRange ? `${p.normalRangeLow} – ${p.normalRangeHigh}` : '—')}{showRange && !p.normalRangeText?.trim() && hasRange && p.unit ? <span className="rt-unit"> {p.unit}</span> : null}</td>
                             <td className="rt-prev" data-label="Previous">
                               {prev ? (
                                 <>
@@ -525,6 +586,8 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
         <button onClick={handleSubmit} disabled={busy || checkedSamples.length === 0}>
           {busy
             ? { saving: 'Saving…', verifying: 'Verifying…', releasing: 'Releasing…' }[stage] || 'Saving…'
+            : labAuto.requireVerification
+              ? `Save / Verify ${checkedSamples.length} Test${checkedSamples.length === 1 ? '' : 's'}`
             : allCheckedReady
               ? (allCheckedWereVerified
                 ? `Release ${checkedSamples.length} Test${checkedSamples.length === 1 ? '' : 's'}`

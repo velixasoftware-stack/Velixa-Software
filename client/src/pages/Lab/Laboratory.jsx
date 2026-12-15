@@ -123,7 +123,11 @@ export default function Laboratory() {
   useEffect(() => {
     api.get('/billing-settings').then((r) => {
       setNeedReceive(!!r.data.requireBarcodeReceive);
-      setLabAuto({ diffCountCheck: !!r.data.diffCountCheck, autoCalculate: !!r.data.autoCalculate, defaultResults: !!r.data.defaultResults });
+      setLabAuto({
+        diffCountCheck: !!r.data.diffCountCheck, autoCalculate: !!r.data.autoCalculate, defaultResults: !!r.data.defaultResults,
+        showRefRange: r.data.showRefRange !== false, abnormalFlags: r.data.abnormalFlags !== false,
+        sameResultWarning: !!r.data.sameResultWarning, requireVerification: !!r.data.requireVerification,
+      });
     }).catch(() => {});
   }, []);
   const STATUS_TABS = useMemo(() => statusTabs(needReceive), [needReceive]);

@@ -236,6 +236,15 @@ async function createBill(req, res) {
     const existing = await Sample.findOne({ where: { barcode: code.toString().trim() } });
     if (existing) return res.status(400).json({ message: `Barcode "${code}" is already in use by another sample` });
   }
+  // Automatic Barcode Generation off (Chief Admin): every test needs its tube's
+  // barcode typed or scanned at billing - none is generated.
+  if ((await Client.findByPk(clientId, { attributes: ['autoBarcode'] }))?.autoBarcode === false) {
+    const missing = lines.filter((l) => !barcodes?.[l.testId]?.toString().trim());
+    if (missing.length) {
+      const names = (await TestMaster.findAll({ where: { id: missing.map((l) => l.testId) }, attributes: ['testName'] })).map((t) => t.testName);
+      return res.status(400).json({ message: 'Scan or type the barcode for every test (automatic barcodes are off): ' + names.join(', ') });
+    }
+  }
   // A barcode marks its sample collected right now, so the Fasting/Post Lunch
   // rule applies here too - only one of the two may be scanned at billing.
   const scannedTestIds = lines.filter((l) => barcodes?.[l.testId]?.toString().trim()).map((l) => l.testId);
@@ -357,6 +366,14 @@ async function addBillItem(req, res) {
   const { billId } = req.params;
   const { testId } = req.body;
   if (!testId) return res.status(400).json({ message: 'testId is required' });
+  // Automatic Barcode Generation off (Chief Admin): the new test's barcode is typed in.
+  const manualBarcode = req.body.barcode?.toString().trim() || null;
+  if (!manualBarcode && (await Client.findByPk(clientId, { attributes: ['autoBarcode'] }))?.autoBarcode === false) {
+    return res.status(400).json({ code: 'BARCODE_REQUIRED', message: 'Scan or type the barcode for this test (automatic barcodes are off)' });
+  }
+  if (manualBarcode && await Sample.findOne({ where: { barcode: manualBarcode } })) {
+    return res.status(400).json({ message: 'Barcode "' + manualBarcode + '" is already in use by another sample' });
+  }
 
   const bill = await Bill.findOne({ where: { id: billId, clientId } });
   if (!bill) return res.status(404).json({ message: 'Bill not found' });
@@ -381,8 +398,9 @@ async function addBillItem(req, res) {
     }, { transaction: t });
 
     const sample = await Sample.create({
-      clientId, billItemId: billItem.id, locationId: bill.locationId, barcode: (await nextBarcodes(clientId, 1, t))[0],
-      ...(await autoCollectFields(clientId)),
+      clientId, billItemId: billItem.id, locationId: bill.locationId, barcode: manualBarcode || (await nextBarcodes(clientId, 1, t))[0],
+      // A typed barcode means the tube is labelled now - collected, as at billing.
+      ...(manualBarcode ? { status: 'COLLECTED', collectedAt: new Date() } : await autoCollectFields(clientId)),
     }, { transaction: t });
     await Report.create({ sampleId: sample.id, status: 'PENDING' }, { transaction: t });
 
@@ -861,6 +879,13 @@ async function getBillingSettings(req, res) {
     diffCountCheck: !!client.diffCountCheck,
     autoCalculate: !!client.autoCalculate,
     defaultResults: !!client.defaultResults,
+    autoBarcode: client.autoBarcode !== false,
+    showRefRange: client.showRefRange !== false,
+    abnormalFlags: client.abnormalFlags !== false,
+    prevResultCompare: client.prevResultCompare !== false,
+    historyDays: client.historyDays || 400,
+    sameResultWarning: !!client.sameResultWarning,
+    requireVerification: !!client.requireVerification,
   });
 }
 

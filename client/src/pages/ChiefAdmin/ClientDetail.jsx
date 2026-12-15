@@ -7,6 +7,99 @@ import { SCREEN_CATALOG } from '../../components/Layout';
 import { calculatePlanAmount } from '../../utils/pricing';
 import { useAuth } from '../../context/AuthContext';
 
+// Chief Admin - Automatic Lab Processing & Result Entry: one ON/OFF per client.
+// Results always come from measured values or validated formulas - nothing
+// here fills in a numeric result by itself.
+const LAB_SWITCHES = [
+  ['autoCollectSample', 'Automatic sample collection', 'Tests are marked Collected at registration - no separate Collect step'],
+  ['autoBarcode', 'Automatic barcode generation', 'On: each test gets the next barcode of this client. Off: the barcode must be scanned or typed for every test at billing'],
+  ['showRefRange', 'Automatic reference range display', 'Result entry shows the normal range for the patient (age / gender) next to each value'],
+  ['autoCalculate', 'Automatic derived result calculation', 'Parameters with a Formula in the master (MCH, MCHC, LDL, absolute counts...) are calculated from the entered values'],
+  ['prevResultCompare', 'Previous result comparison', 'Result entry shows the same patient\'s earlier values of the same parameter (within the history check period)'],
+  ['sameResultWarning', 'Same-result warning', 'Warns before saving when a value exactly matches the patient\'s previous result of that parameter'],
+  ['diffCountCheck', 'CBC differential count check', 'Neutrophils / Lymphocytes / Monocytes / Eosinophils / Basophils % (ticked Differential in the master) must total 100%'],
+  ['ageBasedRanges', 'Age-based reference ranges', 'Newborn / infant / child / adult / senior range rows apply by the patient\'s age. Off: only rows without an age band'],
+  ['genderBasedRanges', 'Gender-based reference ranges', 'Male / Female range rows apply by the patient\'s gender. Off: only rows for All'],
+  ['abnormalFlags', 'Automatic abnormal flags', 'Low / High / Critical flags at result entry (Critical limits are set per parameter in Masters)'],
+  ['defaultResults', 'Default text results from master', 'Text parameters start with the master Default Result (e.g. Pale yellow / Negative) - never a number'],
+  ['requireVerification', 'Mandatory result verification', 'Results stay "Result entered" until ANOTHER user (pathologist) verifies them - the person who entered cannot verify'],
+];
+
+function LabAutomationSettings({ form, setForm, readOnly }) {
+  return (
+    <fieldset style={{ gridColumn: '1 / -1', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
+      <legend style={{ fontWeight: 600, padding: '0 6px' }}>Lab Automation &amp; Result Entry (this client)</legend>
+      <table className="table" style={{ margin: 0 }}>
+        <thead><tr><th>Feature</th><th style={{ width: 130 }}>ON / OFF</th></tr></thead>
+        <tbody>
+          {LAB_SWITCHES.map(([key, label, tip]) => (
+            <tr key={key}>
+              <td><strong>{label}</strong><div style={{ fontSize: 12, color: '#64748b' }}>{tip}</div></td>
+              <td>
+                <select value={form[key] ? 'yes' : 'no'} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value === 'yes' }))} aria-label={label}>
+                  <option value="yes">Enabled</option>
+                  <option value="no">Disabled</option>
+                </select>
+              </td>
+            </tr>
+          ))}
+          <tr>
+            <td><strong>History check period (days)</strong><div style={{ fontSize: 12, color: '#64748b' }}>How far back previous results of the same patient and test are compared (default 400)</div></td>
+            <td><input type="number" min="1" max="3650" value={form.historyDays} disabled={readOnly} onChange={(e) => setForm((f) => ({ ...f, historyDays: e.target.value }))} aria-label="History check period in days" /></td>
+          </tr>
+        </tbody>
+      </table>
+    </fieldset>
+  );
+}
+
+const AUDIT_KINDS = { SETTING: 'Settings', RESULT: 'Result changes', RANGE: 'Reference ranges' };
+
+// Every lab automation setting change, result changed after saving, and the
+// client's own reference range changes - who, when, before and after.
+function LabChangeHistory({ clientId }) {
+  const [kind, setKind] = useState('SETTING');
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setRows(null); setError('');
+    api.get(`/clients/${clientId}/lab-audit`, { params: { kind } })
+      .then(({ data }) => setRows(data))
+      .catch((err) => setError(err.response?.data?.message || 'Could not load the change history'));
+  }, [clientId, kind]);
+  return (
+    <div className="card">
+      <h3>Lab Change History</h3>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+        {Object.entries(AUDIT_KINDS).map(([k, label]) => (
+          <button type="button" key={k} className={k === kind ? '' : 'secondary'} onClick={() => setKind(k)}>{label}</button>
+        ))}
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      {!rows && !error && <p>Loading…</p>}
+      {rows && rows.length === 0 && <p style={{ color: '#64748b' }}>No changes recorded yet.</p>}
+      {rows && rows.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table">
+            <thead><tr><th>When</th><th>By</th><th>{kind === 'RESULT' ? 'Sample / Parameter' : kind === 'RANGE' ? 'Parameter' : 'Setting'}</th><th>Before</th><th>After</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{new Date(r.createdAt).toLocaleString('en-IN')}</td>
+                  <td>{r.changedBy || '—'}</td>
+                  <td>{r.field}</td>
+                  <td>{r.oldValue ?? '—'}</td>
+                  <td>{r.newValue ?? (kind === 'RANGE' ? 'Removed' : '—')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ClientDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -104,6 +197,15 @@ export default function ClientDetail() {
       diffCountCheck: !!clientRes.data.diffCountCheck,
       autoCalculate: !!clientRes.data.autoCalculate,
       defaultResults: !!clientRes.data.defaultResults,
+      autoBarcode: clientRes.data.autoBarcode !== false,
+      showRefRange: clientRes.data.showRefRange !== false,
+      abnormalFlags: clientRes.data.abnormalFlags !== false,
+      prevResultCompare: clientRes.data.prevResultCompare !== false,
+      historyDays: String(clientRes.data.historyDays || 400),
+      sameResultWarning: !!clientRes.data.sameResultWarning,
+      ageBasedRanges: clientRes.data.ageBasedRanges !== false,
+      genderBasedRanges: clientRes.data.genderBasedRanges !== false,
+      requireVerification: !!clientRes.data.requireVerification,
     });
     setUsers(clientRes.data.ClientUsers || []);
     setUserRoleEdits({});
@@ -510,19 +612,7 @@ export default function ClientDetail() {
               </select>
             </label>
           )}
-          {[
-            ['autoCollectSample', 'Auto Sample Collection (Lab)', 'Tests are marked Collected at registration - no separate Collect step'],
-            ['diffCountCheck', 'Differential Count Check (CBP)', 'Differential count % (parameters ticked as Differential in the master) must total 100 before saving'],
-            ['autoCalculate', 'Auto Calculation (Lab)', 'Calculated parameters (with a Formula in the master, e.g. MCH, LDL, absolute counts) fill themselves'],
-            ['defaultResults', 'Default Results from Master (Lab)', 'Text parameters start with the master Default Result (e.g. Pale yellow / Negative) - the technician checks or changes it'],
-          ].map(([key, label, tip]) => (
-            <label key={key}><span>{label}</span>
-              <select value={form[key] ? 'yes' : 'no'} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value === 'yes' }))} title={tip}>
-                <option value="no">Disabled</option>
-                <option value="yes">Enabled</option>
-              </select>
-            </label>
-          ))}
+          <LabAutomationSettings form={form} setForm={setForm} readOnly={readOnly} />
           <label><span>Barcode Received step (Lab)</span>
             <select
               value={form.requireBarcodeReceive ? 'yes' : 'no'}
@@ -539,6 +629,8 @@ export default function ClientDetail() {
         <p>Current payment status: <span className={`badge ${client.paymentStatus}`}>{client.paymentStatus}</span></p>
         <p>Paid through: <strong>{client.paidThrough ? new Date(client.paidThrough).toLocaleDateString() : '—'}</strong></p>
       </div>
+
+      <LabChangeHistory clientId={id} />
 
       <div className="card">
         <h3>Subscription History</h3>

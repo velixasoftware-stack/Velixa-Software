@@ -187,6 +187,18 @@ async function start() {
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "formula" TEXT',
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "formulaDecimals" INTEGER',
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "isDifferential" BOOLEAN NOT NULL DEFAULT false',
+    // More lab automation switches + critical limits - see Client / ParameterMaster.
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "autoBarcode" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "showRefRange" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "abnormalFlags" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "prevResultCompare" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "historyDays" INTEGER NOT NULL DEFAULT 400',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "sameResultWarning" BOOLEAN NOT NULL DEFAULT false',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "ageBasedRanges" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "genderBasedRanges" BOOLEAN NOT NULL DEFAULT true',
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "requireVerification" BOOLEAN NOT NULL DEFAULT false',
+    'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "criticalLow" VARCHAR(255)',
+    'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS "criticalHigh" VARCHAR(255)',
   ].join(';\n'));
   // The new RECEIVED sample status - its own statement, as Postgres adds an enum
   // value outside a multi-statement batch. IF NOT EXISTS: safe on every boot.

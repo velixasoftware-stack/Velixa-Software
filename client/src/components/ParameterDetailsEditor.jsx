@@ -18,17 +18,19 @@ function ResultEntrySettings({ apiBase, param, testParams, readOnly, onSaved }) 
   const blank = () => ({
     defaultResult: param.defaultResult || '', formula: param.formula || '',
     formulaDecimals: param.formulaDecimals ?? '', isDifferential: !!param.isDifferential,
+    criticalLow: param.criticalLow ?? '', criticalHigh: param.criticalHigh ?? '',
   });
   const [form, setForm] = useState(blank);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { setForm(blank()); setMessage(''); setError(''); }, [param.id, param.defaultResult, param.formula, param.formulaDecimals, param.isDifferential]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setForm(blank()); setMessage(''); setError(''); }, [param.id, param.defaultResult, param.formula, param.formulaDecimals, param.isDifferential, param.criticalLow, param.criticalHigh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const others = testParams.filter((p) => p.id !== param.id && !p.isInterpretation);
   const problem = form.formula.trim() ? formulaError(form.formula) : null;
   const changed = form.defaultResult.trim() !== (param.defaultResult || '') || form.formula.trim() !== (param.formula || '')
-    || String(form.formulaDecimals) !== String(param.formulaDecimals ?? '') || form.isDifferential !== !!param.isDifferential;
+    || String(form.formulaDecimals) !== String(param.formulaDecimals ?? '') || form.isDifferential !== !!param.isDifferential
+    || String(form.criticalLow).trim() !== String(param.criticalLow ?? '') || String(form.criticalHigh).trim() !== String(param.criticalHigh ?? '');
 
   function insert(text) {
     setForm((f) => ({ ...f, formula: `${f.formula}${f.formula && !/[\s(]$/.test(f.formula) ? ' ' : ''}${text}` }));
@@ -42,6 +44,7 @@ function ResultEntrySettings({ apiBase, param, testParams, readOnly, onSaved }) 
     try {
       const { data } = await api.put(`${apiBase}/parameters/${param.id}`, {
         defaultResult: form.defaultResult, formula: form.formula, formulaDecimals: form.formulaDecimals, isDifferential: form.isDifferential,
+        criticalLow: String(form.criticalLow).trim(), criticalHigh: String(form.criticalHigh).trim(),
       });
       setMessage(data.message || 'Saved');
       await onSaved();
@@ -53,13 +56,14 @@ function ResultEntrySettings({ apiBase, param, testParams, readOnly, onSaved }) 
   }
 
   if (readOnly) {
-    if (!param.defaultResult && !param.formula && !param.isDifferential) return null;
+    if (!param.defaultResult && !param.formula && !param.isDifferential && param.criticalLow == null && param.criticalHigh == null) return null;
     return (
       <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, margin: '0 0 14px', fontSize: 13 }}>
         <h4 style={{ margin: '0 0 4px' }}>Result Entry Settings <small style={{ color: '#64748b', fontWeight: 400 }}>(set by Chief Admin)</small></h4>
         {param.defaultResult && <div>Default result: <strong>{param.defaultResult}</strong></div>}
         {param.formula && <div>Formula: <strong>{readableFormula(param.formula, testParams)}</strong></div>}
         {param.isDifferential && <div>Part of the differential count (total 100%)</div>}
+        {(param.criticalLow != null || param.criticalHigh != null) && <div>Critical limits: <strong>{param.criticalLow ?? '—'} / {param.criticalHigh ?? '—'}</strong></div>}
       </div>
     );
   }
@@ -96,6 +100,16 @@ function ResultEntrySettings({ apiBase, param, testParams, readOnly, onSaved }) 
       <label><span>Default Result (text only, e.g. Pale yellow, Negative, Non-reactive)</span>
         <input value={form.defaultResult} onChange={(e) => setForm((f) => ({ ...f, defaultResult: e.target.value }))} placeholder="Leave empty for none" />
       </label>
+      {!param.isInterpretation && (
+        <div className="form-grid" style={{ marginTop: 6 }}>
+          <label><span>Critical Low (flag Critical below)</span>
+            <input value={form.criticalLow} onChange={(e) => setForm((f) => ({ ...f, criticalLow: e.target.value }))} placeholder="e.g. 7" inputMode="decimal" />
+          </label>
+          <label><span>Critical High (flag Critical above)</span>
+            <input value={form.criticalHigh} onChange={(e) => setForm((f) => ({ ...f, criticalHigh: e.target.value }))} placeholder="e.g. 20" inputMode="decimal" />
+          </label>
+        </div>
+      )}
       {!param.isInterpretation && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
           <input type="checkbox" style={{ width: 16, height: 16 }} checked={form.isDifferential} onChange={(e) => setForm((f) => ({ ...f, isDifferential: e.target.checked }))} />
