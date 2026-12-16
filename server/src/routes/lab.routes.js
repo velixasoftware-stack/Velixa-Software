@@ -9,6 +9,8 @@ router.use(authenticate, requireActiveSubscription, requireRole(ROLES.LAB_USER))
 
 router.get('/samples', labCtrl.listSamples);
 router.get('/samples/:id', labCtrl.getSample);
+// Demo / training clients only - refused for everyone else.
+router.post('/samples/:id/demo-values', labCtrl.getDemoValues);
 router.post('/samples/:id/collect', labCtrl.collectSample);
 router.post('/bills/:billId/collect', labCtrl.collectSamples);
 router.post('/receive', labCtrl.receiveSamples);

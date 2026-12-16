@@ -154,6 +154,70 @@ async function getSample(req, res) {
   return res.json(await withResolvedRanges(sample.toJSON()));
 }
 
+// Demo mode only: a random value inside the patient's normal range, with as
+// many decimals as the range itself uses (at least 1 for a narrow range).
+function randomInRange(low, high) {
+  const lo = Number(low);
+  const hi = Number(high);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null;
+  const decimals = (v) => ((String(v).split('.')[1] || '').length);
+  let d = Math.max(decimals(low), decimals(high));
+  if (d === 0 && hi - lo < 10) d = 1;
+  return (lo + Math.random() * (hi - lo)).toFixed(Math.min(d, 3));
+}
+
+// POST /api/lab/samples/:id/demo-values
+// DEMO / TRAINING CLIENTS ONLY (Chief Admin > client > Demo mode). Returns -
+// does not save - a value for every empty parameter of the sample: random
+// within the patient's normal range for numbers, the normal text (Negative,
+// Nil...) for text. Refused for every other client: real patients' results
+// are always measured. Reports of a demo client are watermarked DEMO.
+async function getDemoValues(req, res) {
+  const { clientId } = req.user;
+  const { demoMode } = await loadLabSettings(clientId);
+  if (!demoMode) return res.status(403).json({ message: 'Auto populate is available only for demo / training clients' });
+  const sample = await Sample.findOne({ where: { id: req.params.id, clientId }, include: buildSampleIncludes(clientId) });
+  if (!sample) return res.status(404).json({ message: 'Sample not found' });
+  const json = await withResolvedRanges(sample.toJSON());
+  const { autoCalculate } = await loadLabSettings(clientId);
+  const params = (json.BillItem?.TestMaster?.ParameterMasters || []).filter((p) => !p.isInterpretation && p.active !== false);
+  const has = (v) => v != null && String(v).trim() !== '';
+  const values = {};
+  for (const p of params) {
+    if (autoCalculate && p.formula) continue; // calculated from the values filled here
+    const text = (p.normalRangeText || '').trim();
+    // A "a - b" range may be only in the printed text.
+    const textRange = /^\s*([\d.]+)\s*[-–]\s*([\d.]+)/.exec(text);
+    const high = has(p.normalRangeHigh) ? p.normalRangeHigh : textRange?.[2];
+    const low = has(p.normalRangeLow) ? p.normalRangeLow : (textRange?.[1] ?? (has(high) ? '0' : null));
+    const numeric = randomInRange(low, high);
+    if (numeric != null) values[p.id] = numeric;
+    else if (p.defaultResult) values[p.id] = p.defaultResult;
+    else if (text && text.length <= 40 && !/\d/.test(text)) values[p.id] = text;
+    else values[p.id] = '0'; // no range at all (Band Forms, Blasts...) - nil, as on a normal smear
+  }
+
+  // CBC differential: the % values add up to exactly 100 (Neutrophils takes
+  // the balance), and each absolute count is WBC x its % - as on a real CBC.
+  const cell = (re) => params.find((p) => re.test(p.parameterName) && !/absolute/i.test(p.parameterName));
+  const diff = { N: cell(/^neutrophils?\b/i), L: cell(/^lymphocytes?\b/i), M: cell(/^monocytes?\b/i), E: cell(/^eosinophils?\b/i), B: cell(/^basophils?\b/i) };
+  if (diff.N && diff.L) {
+    for (const key of ['L', 'M', 'E', 'B']) if (diff[key]) values[diff[key].id] = String(Math.round(Number(values[diff[key].id]) || 0));
+    const others = ['L', 'M', 'E', 'B'].reduce((sum, key) => sum + (diff[key] ? Number(values[diff[key].id]) : 0), 0);
+    values[diff.N.id] = String(Math.max(0, 100 - others));
+    const wbc = params.find((p) => /^total\s*wbc|^wbc\b|^w\s*b\s*c\b|^total\s*leu/i.test(p.parameterName) && Number(values[p.id]) > 0);
+    if (wbc) {
+      const names = { N: /neutrophil/i, L: /lymphocyte/i, M: /monocyte/i, E: /eosinophil/i, B: /basophil/i };
+      for (const [key, re] of Object.entries(names)) {
+        if (!diff[key]) continue;
+        const count = Math.round(Number(values[wbc.id]) * Number(values[diff[key].id]) / 100);
+        for (const p of params) if (/absolute/i.test(p.parameterName) && re.test(p.parameterName) && !(autoCalculate && p.formula)) values[p.id] = String(count);
+      }
+    }
+  }
+  return res.json({ values });
+}
+
 // POST /api/lab/samples/:id/collect
 async function collectSample(req, res) {
   const { clientId } = req.user;
@@ -319,6 +383,7 @@ async function saveSampleResults(sample, clientId, entered, { remarks, remarksBi
   const existing = ids.length ? await Result.findAll({ where: { sampleId: sample.id, parameterId: ids } }) : [];
   const existingByParam = new Map(existing.map((r) => [r.parameterId, r]));
   const rangeOpts = await clientRangeOptions(clientId);
+  const { demoMode } = await loadLabSettings(clientId);
 
   await sequelize.transaction(async (transaction) => {
     const toCreate = [];
@@ -346,6 +411,7 @@ async function saveSampleResults(sample, clientId, entered, { remarks, remarksBi
     if (changes.length) await LabAuditLog.bulkCreate(changes, { transaction });
 
     const update = { ...extraUpdate, status: 'RESULT_ENTERED', resultEnteredAt: new Date(), resultEnteredBy: getCurrentActor() };
+    if (demoMode) update.demoData = true; // its report stays watermarked DEMO, even if demo mode is switched off later
     if (remarks !== undefined) {
       update.remarks = remarks?.toString().trim() || null;
       update.remarksBig = !!remarksBig;
@@ -629,6 +695,8 @@ async function buildBillReport(bill) {
   }));
 
   return {
+    // Demo / training client: printed, PDF and shared copies say DEMO - NOT A PATIENT REPORT.
+    demo: !!bill.Client?.demoMode || releasedSamples.some((s) => s.demoData),
     groups,
     doctor,
     bill: {
@@ -709,7 +777,8 @@ async function shareReport(req, res) {
   const rangeOpts = await clientRangeOptions(bill.clientId);
   await attachNormalRanges(samples.flatMap((s) => s.Results.map((r) => r.ParameterMaster)), clientId);
 
-  const lines = samples.map((s) => {
+  const demoNote = (bill.Client?.demoMode || samples.some((s) => s.demoData)) ? '*** DEMO - NOT A PATIENT REPORT ***\n\n' : '';
+  const lines = demoNote + samples.map((s) => {
     const testLine = `${s.BillItem.TestMaster.testName}:`;
     const paramLines = sortResultsByParameter(s.Results.filter(hasValue)).map((r) => {
       if (r.ParameterMaster.isInterpretation) {
@@ -1047,7 +1116,7 @@ async function getBillTrendReport(req, res) {
 }
 
 module.exports = {
-  listSamples, getSample, collectSample, collectSamples, receiveSamples, enterResults, verifySample, releaseSample, revokeReport, revokeReports, getBillReport, getPublicReport, getBillTrendReport, shareReport,
+  listSamples, getSample, getDemoValues, collectSample, collectSamples, receiveSamples, enterResults, verifySample, releaseSample, revokeReport, revokeReports, getBillReport, getPublicReport, getBillTrendReport, shareReport,
   getPreviousResults, getPendingTests,
   getPublicReportPdf, buildBillReport,
   saveSampleResults,

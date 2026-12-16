@@ -189,6 +189,10 @@ const Client = sequelize.define('Client', {
   // (and diffCountCheck / autoCalculate / defaultResults) apply only while it is
   // on; off = result entry exactly as before. See utils/labSettings.js.
   autoResultEntry: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Demo / training client (Chief Admin): result entry offers random normal-range
+  // values, and every report it produces is watermarked DEMO - NOT A PATIENT REPORT.
+  // Never for a client that bills real patients.
+  demoMode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   autoBarcode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   showRefRange: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   abnormalFlags: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
@@ -977,6 +981,8 @@ const DuePayment = sequelize.define('DuePayment', {
 
 // ---- LAB ------------------------------------------------------------------
 const Sample = sequelize.define('Sample', {
+  // Results saved while its client was in Demo mode - its report is always watermarked DEMO.
+  demoData: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   barcode: { type: DataTypes.STRING, unique: true, allowNull: false },
   status: {

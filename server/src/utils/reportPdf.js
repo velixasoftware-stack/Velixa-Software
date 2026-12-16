@@ -212,6 +212,17 @@ async function buildReportPdf(report) {
   for (let i = 0; i < range.count; i += 1) {
     doc.switchToPage(range.start + i);
     doc.fillColor('#94a3b8').font('Helvetica').fontSize(8).text(`Page ${i + 1} of ${range.count}`, SIDE, PAGE_H - bottomMargin - 10, { width: tw, align: 'right', lineBreak: false });
+    // Demo / training client: DEMO across every page, plus a line at the top.
+    if (report.demo) {
+      const pageW = doc.page.width;
+      doc.save();
+      doc.rotate(-35, { origin: [pageW / 2, PAGE_H / 2] });
+      doc.fillColor('#dc2626').fillOpacity(0.16).font('Helvetica-Bold').fontSize(64)
+        .text('DEMO - NOT A PATIENT REPORT', 0, PAGE_H / 2 - 40, { width: pageW, align: 'center', lineBreak: false });
+      doc.restore();
+      doc.fillOpacity(1).fillColor('#dc2626').font('Helvetica-Bold').fontSize(9)
+        .text('DEMO / TRAINING DATA - NOT A PATIENT REPORT - NOT FOR CLINICAL USE', 0, 6, { width: pageW, align: 'center', lineBreak: false });
+    }
   }
   doc.end();
   return done;

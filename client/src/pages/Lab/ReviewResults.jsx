@@ -202,6 +202,36 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
     setValues((v) => ({ ...v, [sampleId]: { ...v[sampleId], [parameterId]: value } }));
   }
 
+  // Demo / training client only (the server refuses everyone else): fills
+  // every EMPTY parameter of the checked tests with a random value inside the
+  // patient's normal range (normal text for text parameters). Nothing is saved
+  // until the technician saves; reports carry the DEMO watermark.
+  const [demoBusy, setDemoBusy] = useState(null); // 'all' or the sample id being filled
+  // targets: one test (its own button) or every ticked test (top button).
+  async function autoPopulateDemo(targets = checkedSamples, key = 'all') {
+    if (demoBusy || targets.length === 0) return;
+    setDemoBusy(key);
+    setError('');
+    try {
+      const filled = await Promise.all(targets.map((s) => api.post(`/lab/samples/${s.id}/demo-values`).then(({ data }) => [s.id, data.values || {}])));
+      setValues((v) => {
+        const next = { ...v };
+        for (const [sampleId, demo] of filled) {
+          const current = { ...(next[sampleId] || {}) };
+          for (const [pid, value] of Object.entries(demo)) {
+            if ((current[pid] ?? '').toString().trim() === '') current[pid] = value;
+          }
+          next[sampleId] = current;
+        }
+        return next;
+      });
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not auto populate');
+    } finally {
+      setDemoBusy(null);
+    }
+  }
+
   function toggleChecked(sampleId) {
     setChecked((prev) => {
       const next = new Set(prev);
@@ -357,6 +387,14 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
         )}
         <button className="close-btn" onClick={onClose} aria-label="Close">×</button>
       </div>
+      {labAuto.demoMode && (
+        <div className="review-demo-banner">
+          <span>DEMO / TRAINING CLIENT - values are random and reports print "DEMO - NOT A PATIENT REPORT"</span>
+          <button type="button" onClick={() => autoPopulateDemo()} disabled={!!demoBusy || checkedSamples.length === 0}>
+            {demoBusy === 'all' ? 'Filling…' : `Auto Populate All Ticked Tests (${checkedSamples.length})`}
+          </button>
+        </div>
+      )}
 
       <div className="review-body">
         <div className="review-sidebar">
@@ -424,6 +462,11 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
               <div key={sample.id} className="review-section">
                 <div className="review-main-header">
                   <h2>{sample.BillItem?.TestMaster?.testName}</h2>
+                  {labAuto.demoMode && (
+                    <button type="button" className="secondary" style={{ padding: '3px 10px', fontSize: 12 }} onClick={() => autoPopulateDemo([sample], sample.id)} disabled={!!demoBusy} title="Demo client: fill this test's empty parameters">
+                      {demoBusy === sample.id ? 'Filling…' : 'Auto Populate'}
+                    </button>
+                  )}
                   {hasChanges(sample) && <span className="review-badge delta" title="Values changed since last save">Edited</span>}
                   <span className={`review-badge entered${count.filled === count.total ? '' : ' partial'}`}>
                     {count.filled} / {count.total} Entered

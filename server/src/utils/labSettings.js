@@ -13,7 +13,7 @@ const RESULT_ENTRY_KEYS = [
   'showRefRange', 'autoCalculate', 'prevResultCompare', 'sameResultWarning', 'diffCountCheck',
   'ageBasedRanges', 'genderBasedRanges', 'abnormalFlags', 'defaultResults', 'requireVerification', 'historyDays',
 ];
-const ATTRIBUTES = ['autoCollectSample', 'autoBarcode', 'autoResultEntry', ...RESULT_ENTRY_KEYS];
+const ATTRIBUTES = ['autoCollectSample', 'autoBarcode', 'autoResultEntry', 'demoMode', ...RESULT_ENTRY_KEYS];
 
 // What every client had before: ranges, H/L flags and the full previous-result
 // history shown; nothing calculated, defaulted, warned, checked or enforced.
@@ -39,6 +39,7 @@ function effectiveLabSettings(client) {
   const base = {
     autoCollectSample,
     autoResultEntry,
+    demoMode: !!c.demoMode, // its own switch - not part of either master option
     // Barcodes are always generated unless Auto Sample Collection's own choice says otherwise.
     autoBarcode: autoCollectSample ? c.autoBarcode !== false : true,
   };

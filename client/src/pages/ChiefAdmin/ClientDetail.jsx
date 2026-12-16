@@ -45,6 +45,22 @@ function LabAutomationSettings({ form, setForm, readOnly }) {
       <label><span>Auto Result Entry (Lab)</span>
         <OnOff form={form} setForm={setForm} readOnly={readOnly} name="autoResultEntry" label="Auto Result Entry" />
       </label>
+      <label><span>Demo / Training Mode (no real patients)</span>
+        <select
+          value={form.demoMode ? 'yes' : 'no'}
+          disabled={readOnly}
+          aria-label="Demo / Training Mode"
+          title="Result entry gets an Auto Populate Results button (random normal-range values). Every report is watermarked DEMO - NOT A PATIENT REPORT."
+          onChange={(e) => {
+            const on = e.target.value === 'yes';
+            if (on && !window.confirm('Demo / Training Mode fills RANDOM values into results.\n\nUse it ONLY for a demo or training client that never bills real patients. Every report from this client will print "DEMO - NOT A PATIENT REPORT".\n\nSwitch it on for this client?')) return;
+            setForm((f) => ({ ...f, demoMode: on }));
+          }}
+        >
+          <option value="no">Disabled</option>
+          <option value="yes">Enabled - demo client</option>
+        </select>
+      </label>
       {(form.autoCollectSample || form.autoResultEntry) && (
         <fieldset style={{ gridColumn: '1 / -1', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
           <legend style={{ fontWeight: 600, padding: '0 6px' }}>Lab automation options (this client)</legend>
@@ -229,6 +245,7 @@ export default function ClientDetail() {
       autoCalculate: !!clientRes.data.autoCalculate,
       defaultResults: !!clientRes.data.defaultResults,
       autoResultEntry: !!clientRes.data.autoResultEntry,
+      demoMode: !!clientRes.data.demoMode,
       autoBarcode: clientRes.data.autoBarcode !== false,
       showRefRange: clientRes.data.showRefRange !== false,
       abnormalFlags: clientRes.data.abnormalFlags !== false,

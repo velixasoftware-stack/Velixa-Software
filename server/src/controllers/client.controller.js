@@ -10,6 +10,7 @@ const { getCurrentActor } = require('../utils/auditContext');
 const LAB_SETTINGS = {
   autoCollectSample: 'Auto sample collection',
   autoResultEntry: 'Auto result entry',
+  demoMode: 'Demo / training mode',
   autoBarcode: 'Automatic barcode generation',
   showRefRange: 'Automatic reference range display',
   autoCalculate: 'Automatic derived result calculation',
