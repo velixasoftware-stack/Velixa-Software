@@ -695,7 +695,7 @@ async function buildBillReport(bill) {
   }));
 
   return {
-    // Demo / training client: printed, PDF and shared copies say DEMO - NOT A PATIENT REPORT.
+    // Demo / training client: printed, PDF and shared copies carry a small "Sample report – demo data" note.
     demo: !!bill.Client?.demoMode || releasedSamples.some((s) => s.demoData),
     groups,
     doctor,
@@ -777,8 +777,8 @@ async function shareReport(req, res) {
   const rangeOpts = await clientRangeOptions(bill.clientId);
   await attachNormalRanges(samples.flatMap((s) => s.Results.map((r) => r.ParameterMaster)), clientId);
 
-  const demoNote = (bill.Client?.demoMode || samples.some((s) => s.demoData)) ? '*** DEMO - NOT A PATIENT REPORT ***\n\n' : '';
-  const lines = demoNote + samples.map((s) => {
+  const demoNote = (bill.Client?.demoMode || samples.some((s) => s.demoData)) ? '\n\n(Sample report – demo data)' : '';
+  const lines = samples.map((s) => {
     const testLine = `${s.BillItem.TestMaster.testName}:`;
     const paramLines = sortResultsByParameter(s.Results.filter(hasValue)).map((r) => {
       if (r.ParameterMaster.isInterpretation) {
@@ -790,7 +790,7 @@ async function shareReport(req, res) {
     }).join('\n');
     const remarksLine = s.remarks ? `\n  Remarks: ${s.remarks.replace(/\t/g, ' | ')}` : '';
     return `${testLine}\n${paramLines}${remarksLine}`;
-  }).join('\n\n');
+  }).join('\n\n') + demoNote;
 
   if (channel === 'whatsapp') {
     const mobile = to || bill.Patient?.mobile;

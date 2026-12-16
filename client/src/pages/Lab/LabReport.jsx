@@ -556,14 +556,10 @@ export default function LabReport({ publicToken } = {}) {
     : null;
   // Page footer: the page number.
   // Demo / training client: DEMO across the sheet and every printed page.
-  const demoMark = report.demo ? (
-    <div className="report-demo-mark" aria-label="Demo report">
-      <div className="report-demo-top">DEMO / TRAINING DATA - NOT A PATIENT REPORT - NOT FOR CLINICAL USE</div>
-      <div className="report-demo-diag">DEMO - NOT A PATIENT REPORT</div>
-    </div>
-  ) : null;
+  // Demo / training client: one small line in the footer of every page.
+  const demoNote = report.demo ? <span className="report-demo-note">Sample report – demo data</span> : null;
   const footer = (label, probe = false) => (
-    <div className="report-print-footer" {...(probe ? { 'data-probe': 'footer' } : {})}>{label}</div>
+    <div className="report-print-footer" {...(probe ? { 'data-probe': 'footer' } : {})}>{demoNote}{label}</div>
   );
 
   return (
@@ -622,10 +618,10 @@ export default function LabReport({ publicToken } = {}) {
           page. Its footer artwork would then land in the middle of a long
           report, so the screen shows the real A4 pages instead (below). */}
       {!pageLetterhead && (
-        <div className="report-sheet report-screen-only" style={report.demo ? { position: 'relative' } : undefined}>
-          {demoMark}
+        <div className="report-sheet report-screen-only">
           {header}
           <UnitRun units={units} />
+          {demoNote && <div className="report-print-footer">{demoNote}</div>}
         </div>
       )}
 
@@ -639,7 +635,6 @@ export default function LabReport({ publicToken } = {}) {
         {pages.map((pageUnits, i) => (
           <div className={`report-print-page${pageClass}`} style={pageStyle} key={i}>
             {pageBackground}
-            {demoMark}
             <div className="report-print-header">{header}</div>
             <div className="report-print-body"><UnitRun units={pageUnits} /></div>
             {footer(`Page ${i + 1} of ${pages.length}`)}
