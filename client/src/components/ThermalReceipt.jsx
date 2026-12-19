@@ -108,7 +108,9 @@ export default function ThermalReceipt({ bill }) {
       )}
       {m?.refunded > 0 && <Row label="Refunded" value={`-${fmt(m.refunded)}`} />}
       {Number(due) > 0 && <Row label="Due" value={fmt(due)} bold />}
-      <Row label="Payment Mode" value={mode} />
+      {Array.isArray(bill.payments) && bill.payments.length > 1
+        ? bill.payments.map((p, i) => <Row key={i} label={`Paid by ${p.mode}`} value={fmt(p.amount)} />)
+        : <Row label="Payment Mode" value={mode} />}
       {bill.transactionNumber && <Row label="Txn No" value={bill.transactionNumber} />}
       {Number(received) > 0 && (
         <>

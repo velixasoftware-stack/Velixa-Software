@@ -77,6 +77,7 @@ async function start() {
   // column - each round trip to a far-away database adds to every cold start.
   await sequelize.query([
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS method VARCHAR(255)',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS payments JSONB', // split payment at billing
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS sequence INTEGER',
     'ALTER TABLE client_role_screen ADD COLUMN IF NOT EXISTS "grantedScreens" JSON NOT NULL DEFAULT \'[]\'',
     'ALTER TABLE parameter_master ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT true',
