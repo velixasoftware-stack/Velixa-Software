@@ -6,6 +6,7 @@ import SearchSelect from '../../components/SearchSelect';
 import { SCREEN_CATALOG } from '../../components/Layout';
 import { calculatePlanAmount } from '../../utils/pricing';
 import { useAuth } from '../../context/AuthContext';
+import { REPORT_FIELDS, parseReportFields, reportFieldLabel, reportFieldRows } from '../../utils/reportFields';
 
 // The detailed result entry switches - shown, and used, only for a client
 // with Auto Result Entry enabled (see server utils/labSettings.js).
@@ -143,6 +144,97 @@ function LabChangeHistory({ clientId }) {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+// Chief Admin: which patient / order details this client's reports show, in
+// what sequence and column. Nothing saved = the standard 8 fields.
+function ReportFieldsEditor({ client, readOnly, onSaved }) {
+  const fromSaved = () => {
+    const saved = parseReportFields(client.reportHeaderFields);
+    const shown = saved.map((f) => ({ ...f, show: true }));
+    const rest = REPORT_FIELDS.filter((f) => !saved.some((s) => s.key === f.key)).map((f) => ({ key: f.key, side: f.side, show: false }));
+    return [...shown, ...rest];
+  };
+  const [rows, setRows] = useState(fromSaved);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { setRows(fromSaved()); }, [client.reportHeaderFields]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shown = rows.filter((r) => r.show);
+  const isStandard = !client.reportHeaderFields;
+  const move = (i, d) => setRows((list) => {
+    const j = i + d;
+    if (j < 0 || j >= list.length) return list;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    return next;
+  });
+  const set = (i, patch) => setRows((list) => list.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+
+  async function save(body) {
+    setBusy(true); setMessage(''); setError('');
+    try {
+      const { data } = await api.put(`/clients/${client.id}/report-fields`, body);
+      setMessage(data.message);
+      await onSaved();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <h3>Report Patient Details {isStandard && <small style={{ color: '#64748b', fontWeight: 400 }}>(standard)</small>}</h3>
+      <p style={{ fontSize: 13, color: '#64748b', marginTop: 0 }}>
+        The details box at the top of every report page for this client. Tick the fields to show, set their sequence with ▲ ▼ and the column they print in.
+      </p>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <table className="table" style={{ flex: '1 1 420px', margin: 0 }}>
+          <thead><tr><th style={{ width: 50 }}>Seq</th><th style={{ width: 50 }}>Show</th><th>Field</th><th style={{ width: 110 }}>Column</th><th style={{ width: 80 }}>Move</th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.key} style={r.show ? undefined : { color: '#94a3b8' }}>
+                <td>{r.show ? shown.indexOf(r) + 1 : '—'}</td>
+                <td><input type="checkbox" style={{ width: 16, height: 16 }} checked={r.show} disabled={readOnly} onChange={(e) => set(i, { show: e.target.checked })} aria-label={`Show ${reportFieldLabel(r.key)}`} /></td>
+                <td>{reportFieldLabel(r.key)}</td>
+                <td>
+                  <select value={r.side} disabled={readOnly || !r.show} onChange={(e) => set(i, { side: e.target.value })} aria-label={`${reportFieldLabel(r.key)} column`}>
+                    <option value="L">Left</option>
+                    <option value="R">Right</option>
+                  </select>
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  <button type="button" className="secondary" style={{ padding: '2px 8px' }} disabled={readOnly || i === 0} onClick={() => move(i, -1)} aria-label="Move up">▲</button>
+                  <button type="button" className="secondary" style={{ padding: '2px 8px', marginLeft: 4 }} disabled={readOnly || i === rows.length - 1} onClick={() => move(i, 1)} aria-label="Move down">▼</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div style={{ flex: '1 1 320px' }}>
+          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>Preview (as on the report)</div>
+          <div className="lab-report-info" style={{ fontSize: 12 }}>
+            {reportFieldRows(shown).flatMap(([l, rr], i) => [l, rr].map((f, c) => (
+              f ? <div key={f.key}><span>{reportFieldLabel(f.key)}</span><strong>…</strong></div> : <div key={`e-${i}-${c}`} />
+            )))}
+          </div>
+        </div>
+      </div>
+      {!readOnly && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <button type="button" disabled={busy || shown.length === 0} onClick={() => save({ fields: shown.map(({ key, side }) => ({ key, side })) })}>
+            {busy ? 'Saving…' : 'Save Report Details'}
+          </button>
+          <button type="button" className="secondary" disabled={busy || isStandard} onClick={() => save({ reset: true })}>Reset to Standard</button>
+        </div>
+      )}
+      {message && <p style={{ color: '#166534', fontSize: 13 }}>{message}</p>}
+      {error && <p className="error-text">{error}</p>}
     </div>
   );
 }
@@ -678,6 +770,8 @@ export default function ClientDetail() {
         <p>Current payment status: <span className={`badge ${client.paymentStatus}`}>{client.paymentStatus}</span></p>
         <p>Paid through: <strong>{client.paidThrough ? new Date(client.paidThrough).toLocaleDateString() : '—'}</strong></p>
       </div>
+
+      <ReportFieldsEditor client={client} readOnly={readOnly} onSaved={load} />
 
       <LabChangeHistory clientId={id} />
 

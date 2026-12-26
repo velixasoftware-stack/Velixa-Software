@@ -192,6 +192,8 @@ async function start() {
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "autoBarcode" BOOLEAN NOT NULL DEFAULT true',
     // Demo / training mode - see Client.demoMode / Sample.demoData.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "demoMode" BOOLEAN NOT NULL DEFAULT false',
+    // Report patient / order details fields per client - see Client.reportHeaderFields.
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "reportHeaderFields" TEXT',
     'ALTER TABLE sample ADD COLUMN IF NOT EXISTS "demoData" BOOLEAN NOT NULL DEFAULT false',
     // Auto Result Entry master option. Added once: clients that already used
     // auto calculation / differential check / default results keep them on.

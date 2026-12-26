@@ -8,6 +8,7 @@ const { locationWhere } = require('../utils/location');
 const { buildParameterInsight } = require('../utils/trendInsights');
 const { resolveNormalRange, printedRangeText, rangeOptions } = require('../utils/normalRange');
 const { loadLabSettings } = require('../utils/labSettings');
+const { resolveReportFields } = require('../utils/reportFields');
 
 // A client's Age-/Gender-based Reference Range switches (Chief Admin), as
 // resolveNormalRange options - read once per request path, not per parameter.
@@ -663,6 +664,9 @@ async function buildBillReport(bill) {
     interpretation: s.BillItem.TestMaster.interpretation,
     barcode: s.barcode,
     collectedAt: s.collectedAt,
+    receivedAt: s.receivedAt,
+    resultEnteredAt: s.resultEnteredAt,
+    verifiedAt: s.Report.verifiedAt,
     releasedAt: s.Report.releasedAt,
     remarks: s.remarks || null,
     remarksBig: s.remarksBig,
@@ -699,6 +703,8 @@ async function buildBillReport(bill) {
     demo: !!bill.Client?.demoMode || releasedSamples.some((s) => s.demoData),
     groups,
     doctor,
+    // Patient / order details box: this client's fields, sequence and columns (Chief Admin).
+    headerFields: resolveReportFields(bill.Client?.reportHeaderFields),
     bill: {
       id: bill.id, billNo: bill.billNo, createdAt: bill.createdAt, walkInDate: bill.walkInDate,
       referredDoctor: bill.ReferralDoctor?.name || null,

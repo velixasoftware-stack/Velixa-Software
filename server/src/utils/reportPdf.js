@@ -1,3 +1,4 @@
+const { resolveReportFields } = require('./reportFields');
 const PDFDocument = require('pdfkit');
 const { StoredFile } = require('../models');
 
@@ -103,20 +104,37 @@ async function buildReportPdf(report) {
       if (line) doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(line, SIDE, doc.y + 2, { width: PAGE_W - 2 * SIDE });
     }
     y = topMargin;
-    // Patient details box - two columns, as on the printed report.
-    const rows = [
-      ['Patient Name', `${patient?.title ? `${patient.title} ` : ''}${patient?.name || ''}`, 'Order ID', bill.billNo],
-      ['Age / Gender', `${patient?.age ? `${patient.age} ${patient.ageUnit === 'Months' ? 'Mths' : patient.ageUnit === 'Days' ? 'Days' : 'Yrs'}` : '—'} / ${patient?.gender || '—'}`, 'Order Date', fmtDateTime(bill.createdAt)],
-      ['UMR', patient?.umr || '—', 'Collection Date', fmtDateTime(collectedAt)],
-      ['Referred By', doctorLabel(bill.referredDoctor), 'Report Date', fmtDateTime(releasedAt)],
-    ];
+    // Patient details box - two columns, as on the printed report: this
+    // client's fields, sequence and columns (Chief Admin), or the standard 8.
+    const fieldValue = (key) => ({
+      patientName: () => `${patient?.title ? `${patient.title} ` : ''}${patient?.name || ''}`,
+      ageGender: () => `${patient?.age ? `${patient.age} ${patient.ageUnit === 'Months' ? 'Mths' : patient.ageUnit === 'Days' ? 'Days' : 'Yrs'}` : '—'} / ${patient?.gender || '—'}`,
+      umr: () => patient?.umr || '—',
+      referredBy: () => doctorLabel(bill.referredDoctor),
+      mobile: () => patient?.mobile || '—',
+      email: () => patient?.email || '—',
+      address: () => patient?.address || '—',
+      payor: () => bill.payor || '—',
+      orderId: () => bill.billNo,
+      barcode: () => [...new Set(tests.map((t) => t.barcode).filter(Boolean))].join(', ') || '—',
+      orderDate: () => fmtDateTime(bill.createdAt),
+      collectionDate: () => fmtDateTime(collectedAt),
+      receivedDate: () => fmtDateTime(tests.map((t) => t.receivedAt).filter(Boolean).sort()[0]),
+      resultDate: () => fmtDateTime(tests.map((t) => t.resultEnteredAt).filter(Boolean).sort().slice(-1)[0]),
+      verifiedDate: () => fmtDateTime(tests.map((t) => t.verifiedAt).filter(Boolean).sort().slice(-1)[0]),
+      reportDate: () => fmtDateTime(releasedAt),
+    }[key] || (() => '—'))();
+    const fields = report.headerFields || resolveReportFields(null);
+    const left = fields.filter((f) => f.side === 'L');
+    const right = fields.filter((f) => f.side === 'R');
+    const rows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [left[i], right[i]]);
     const boxH = rows.length * 13 + 8;
     doc.save().roundedRect(SIDE, y, PAGE_W - 2 * SIDE, boxH, 4).fillOpacity(0.85).fill('#ffffff').restore();
     doc.roundedRect(SIDE, y, PAGE_W - 2 * SIDE, boxH, 4).lineWidth(0.6).strokeColor(LINE).stroke();
     const colW = (PAGE_W - 2 * SIDE) / 2;
     rows.forEach((r, i) => {
       const ry = y + 5 + i * 13;
-      [[r[0], r[1], 0], [r[2], r[3], 1]].forEach(([label, value, c]) => {
+      [[r[0], 0], [r[1], 1]].filter(([f]) => f).map(([f, c]) => [f.label, fieldValue(f.key), c]).forEach(([label, value, c]) => {
         const x = SIDE + 8 + c * colW;
         doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(label, x, ry, { width: 80, lineBreak: false });
         doc.text(':', x + 80, ry, { lineBreak: false });

@@ -10,6 +10,7 @@ import Sparkline from '../../components/Sparkline';
 import { rangeLabel } from '../../components/NormalRangeText';
 import { analyzeLetterhead, DEFAULT_LETTERHEAD_TOP_MM, DEFAULT_LETTERHEAD_BOTTOM_MM } from '../../utils/letterhead';
 import OutsourceReport from '../../components/OutsourceReport';
+import { STANDARD_REPORT_FIELDS, reportFieldLabel, reportFieldRows } from '../../utils/reportFields';
 
 /** Day-Month-Year and time, e.g. "16-OCT-2026 05:11 PM". */
 function formatDateTime(d) {
@@ -20,8 +21,35 @@ function formatDateTime(d) {
 }
 
 /** Letterhead (or its reserved blank space) + title + patient details - printed identically at the top of every page. */
+// One value of the patient / order details box (keys: utils/reportFields.js).
+function headerValue(key, report, collectedAt, releasedAt) {
+  const { patient, bill } = report;
+  const tests = report.tests || [];
+  const first = (k) => tests.map((t) => t[k]).filter(Boolean).sort()[0];
+  const last = (k) => tests.map((t) => t[k]).filter(Boolean).sort().slice(-1)[0];
+  switch (key) {
+    case 'patientName': return patientLabel(patient);
+    case 'ageGender': return `${patient?.age ? `${patient.age} Yrs` : '—'} / ${patient?.gender || '—'}`;
+    case 'umr': return patient?.umr;
+    case 'referredBy': return doctorLabel(bill.referredDoctor) || 'Self';
+    case 'mobile': return patient?.mobile || '—';
+    case 'email': return patient?.email || '—';
+    case 'address': return patient?.address || '—';
+    case 'payor': return bill.payor || '—';
+    case 'orderId': return bill.billNo;
+    case 'barcode': return [...new Set(tests.map((t) => t.barcode).filter(Boolean))].join(', ') || '—';
+    case 'orderDate': return formatDateTime(bill.createdAt);
+    case 'collectionDate': return formatDateTime(collectedAt);
+    case 'receivedDate': return formatDateTime(first('receivedAt'));
+    case 'resultDate': return formatDateTime(last('resultEnteredAt'));
+    case 'verifiedDate': return formatDateTime(last('verifiedAt'));
+    case 'reportDate': return formatDateTime(releasedAt);
+    default: return '—';
+  }
+}
+
 function ReportHeader({ report, includeHeader, releasedAt, onImageLoad, pageLetterhead, qr }) {
-  const { patient, client } = report;
+  const { client } = report;
   // When the first sample on this report was collected.
   const collectedAt = (report.tests || []).map((t) => t.collectedAt).filter(Boolean).sort()[0];
   return (
@@ -61,14 +89,11 @@ function ReportHeader({ report, includeHeader, releasedAt, onImageLoad, pageLett
           image is being made: an empty box of the same size keeps the layout. */}
       <div className={`lab-report-info-box${qr != null ? ' has-qr' : ''}`}>
       <div className="lab-report-info">
-        <div><span>Patient Name</span><strong>{patientLabel(patient)}</strong></div>
-        <div><span>Order ID</span><strong>{report.bill.billNo}</strong></div>
-        <div><span>Age / Gender</span><strong>{patient?.age ? `${patient.age} Yrs` : '—'} / {patient?.gender || '—'}</strong></div>
-        <div><span>Order Date</span><strong>{formatDateTime(report.bill.createdAt)}</strong></div>
-        <div><span>UMR</span><strong>{patient?.umr}</strong></div>
-        <div><span>Collection Date</span><strong>{formatDateTime(collectedAt)}</strong></div>
-        <div><span>Referred By</span><strong>{doctorLabel(report.bill.referredDoctor) || 'Self'}</strong></div>
-        <div><span>Report Date</span><strong>{formatDateTime(releasedAt)}</strong></div>
+        {/* This client's fields, sequence and columns (Chief Admin), or the standard 8. */}
+        {reportFieldRows(report.headerFields || STANDARD_REPORT_FIELDS).flatMap(([l, r], i) => [l, r].map((f, c) => (
+          f ? <div key={f.key}><span>{f.label || reportFieldLabel(f.key)}</span><strong>{headerValue(f.key, report, collectedAt, releasedAt)}</strong></div>
+            : <div key={`empty-${i}-${c}`} />
+        )))}
       </div>
       {qr != null && (
         <div className="report-qr" title="Scan to view this report">

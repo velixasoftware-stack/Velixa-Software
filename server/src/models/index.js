@@ -193,6 +193,9 @@ const Client = sequelize.define('Client', {
   // values, and every report it produces is watermarked DEMO - NOT A PATIENT REPORT.
   // Never for a client that bills real patients.
   demoMode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Report patient / order details box (Chief Admin): JSON [{ key, side }] in
+  // display order - see utils/reportFields.js. Null = the standard 8 fields.
+  reportHeaderFields: { type: DataTypes.TEXT },
   autoBarcode: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   showRefRange: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   abnormalFlags: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },

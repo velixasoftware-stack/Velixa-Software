@@ -4,6 +4,7 @@ const {
   Client, ClientSubscription, ClientUser, ClientLocation, Role, ChiefAdmin, Bill, ClientPayment, sequelize, LabAuditLog,
 } = require('../models');
 const { getCurrentActor } = require('../utils/auditContext');
+const { reportFieldsError, resolveReportFields } = require('../utils/reportFields');
 
 // Chief Admin > client > Lab Automation: the per-client ON/OFF switches
 // (see the Client model) with the label the change history shows.
@@ -600,6 +601,29 @@ async function updateClient(req, res) {
   return res.json(client);
 }
 
+// PUT /api/clients/:id/report-fields  Body: { fields: [{ key, side }] } | { reset: true }
+// Chief Admin: which patient / order details the client's reports show, in
+// what sequence and column. reset = back to the standard 8 fields.
+async function updateReportFields(req, res) {
+  const client = await Client.findByPk(req.params.id);
+  if (!client) return res.status(404).json({ message: 'Client not found' });
+  let stored = null;
+  if (!req.body.reset) {
+    const fields = (req.body.fields || []).map((f) => ({ key: f?.key, side: f?.side }));
+    const problem = reportFieldsError(fields);
+    if (problem) return res.status(400).json({ message: problem });
+    stored = JSON.stringify(fields);
+  }
+  const describe = (text) => resolveReportFields(text).map((f) => `${f.label} (${f.side === 'L' ? 'L' : 'R'})`).join(', ');
+  const before = describe(client.reportHeaderFields);
+  await client.update({ reportHeaderFields: stored });
+  const after = describe(stored);
+  if (before !== after) {
+    await LabAuditLog.create({ clientId: client.id, kind: 'SETTING', field: 'Report patient details', oldValue: before, newValue: after, changedBy: getCurrentActor() });
+  }
+  return res.json({ message: stored ? 'Report details saved' : 'Report details reset to standard', reportHeaderFields: stored });
+}
+
 // GET /api/clients/:id/lab-audit?kind=SETTING|RESULT|RANGE
 // The client's lab change history (newest first, last 300): its automation
 // settings, results changed after saving, and its own normal range rows.
@@ -674,7 +698,7 @@ async function backfillSystemUsers() {
 }
 
 module.exports = {
-  getLabAuditLog,
+  getLabAuditLog, updateReportFields,
   createClient, listClients, getClient, updateClient, getClientRevenue, listMarketingPersons, createInitialSubscription, currentMonthRange,
   generateClientCode, previewNextClientCode, backfillSystemUsers, impersonateClient, mintSystemUserSession,
 };

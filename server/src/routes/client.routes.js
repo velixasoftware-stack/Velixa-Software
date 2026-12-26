@@ -42,6 +42,8 @@ router.get('/:id', assignedClientOnly, clientCtrl.getClient);
 router.put('/:id', requireAdminRole, clientCtrl.updateClient);
 // Lab change history (automation settings, changed results, range master).
 router.get('/:id/lab-audit', assignedClientOnly, clientCtrl.getLabAuditLog);
+// Report patient / order details fields (Chief Admin ADMIN).
+router.put('/:id/report-fields', requireAdminRole, clientCtrl.updateReportFields);
 // Opens this client's app as their auto-provisioned support login - ADMIN for
 // any client; MARKETING only for clients assigned to them (assignedClientOnly).
 router.post('/:id/impersonate', requireChiefAdminRole(CHIEF_ADMIN_ROLES.ADMIN, CHIEF_ADMIN_ROLES.MARKETING, CHIEF_ADMIN_ROLES.MARKETING_LEAD), assignedClientOnly, clientCtrl.impersonateClient);
