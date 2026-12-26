@@ -51,6 +51,7 @@ const NO_PARAM = {};
 
 export default function TestParameters() {
   const [tests, setTests] = useState([]);
+  const [allTests, setAllTests] = useState([]); // every test, also ones inactive for this clinic - for the existing-parameter search
   const [shortNames, setShortNames] = useState([]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -88,6 +89,7 @@ export default function TestParameters() {
     // the clinic hasn't overridden it) - inactive ones are hidden here.
     const activeTests = testsRes.data.filter((t) => t.activeForClient !== false);
     setTests(activeTests);
+    setAllTests(testsRes.data);
     setShortNames(shortNamesRes.data);
     return { tests: activeTests };
   }
@@ -117,21 +119,24 @@ export default function TestParameters() {
   // range later updates it everywhere it's assigned.
   const existingParamLibrary = useMemo(() => {
     const seen = new Map();
-    for (const t of tests) {
+    // Searched across every test - not only the ones active for this clinic -
+    // so a parameter defined on a test the clinic doesn't run is still found.
+    for (const t of allTests) {
       for (const p of t.ParameterMasters || []) {
         if (!seen.has(p.id)) seen.set(p.id, { ...p, testName: t.testName });
       }
     }
     return [...seen.values()];
-  }, [tests]);
+  }, [allTests]);
 
   const paramCopyMatches = useMemo(() => {
     const q = paramCopySearch.trim().toLowerCase();
     if (!q) return [];
     const alreadyOnTest = new Set((selectedTest?.ParameterMasters || []).map((p) => p.id));
     return existingParamLibrary
-      .filter((p) => !alreadyOnTest.has(p.id) && p.parameterName.toLowerCase().includes(q))
-      .slice(0, 8);
+      // Matches the parameter name or its code (e.g. "hemo" or "PARM012").
+      .filter((p) => !alreadyOnTest.has(p.id) && (p.parameterName.toLowerCase().includes(q) || (p.parameterCode || '').toLowerCase().includes(q)))
+      .slice(0, 15);
   }, [existingParamLibrary, paramCopySearch, selectedTest]);
 
   async function assignExistingParam(p) {
@@ -479,7 +484,7 @@ It will no longer appear on result entry. Reports already released keep their va
                 <input
                   value={paramCopySearch}
                   onChange={(e) => setParamCopySearch(e.target.value)}
-                  placeholder="Search a parameter already used on another test, e.g. Hemoglobin"
+                  placeholder="Search by parameter name or code, e.g. Hemoglobin or PARM012"
                 />
               </label>
               <p style={{ fontSize: 12, color: '#94a3b8', margin: '-8px 0 0' }}>
@@ -487,6 +492,9 @@ It will no longer appear on result entry. Reports already released keep their va
                 everywhere it's used, so updating its range here updates it for every test that uses it too.
                 No need to fill the form below.
               </p>
+              {paramCopySearch.trim() && paramCopyMatches.length === 0 && (
+                <p style={{ fontSize: 12, color: '#b45309', margin: '4px 0 0' }}>No existing parameter matches "{paramCopySearch.trim()}" - create it below.</p>
+              )}
               {paramCopyMatches.length > 0 && (
                 <div style={{
                   position: 'absolute', zIndex: 5, top: '100%', left: 0, right: 0,
@@ -506,6 +514,7 @@ It will no longer appear on result entry. Reports already released keep their va
                       }}
                     >
                       <strong>{p.parameterName}</strong>
+                      {p.parameterCode && <span style={{ color: '#0f766e', fontWeight: 600 }}> [{p.parameterCode}]</span>}
                       <span style={{ color: '#64748b' }}> — {p.unit || 'no unit'} · from {p.testName}</span>
                     </button>
                   ))}
