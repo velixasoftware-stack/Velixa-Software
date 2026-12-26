@@ -18,6 +18,10 @@ router.get('/groups', testCtrl.listTestGroups); // Chief-Admin-created groups (r
 router.get('/tests', testCtrl.listTests);
 router.post('/tests', testCtrl.createTest);
 router.put('/tests/:id', testCtrl.updateTest);
+// Bulk upload of this client's own tests and parameters (never the shared catalog).
+router.get('/tests/client-upload/template', testCtrl.clientUploadTemplate);
+router.post('/tests/client-upload/preview', upload.single('file'), testCtrl.clientUploadPreview);
+router.post('/tests/client-upload/commit', upload.single('file'), testCtrl.clientUploadCommit);
 router.post('/tests/:testId/parameters', testCtrl.addParameter);
 router.post('/tests/:testId/parameters/:parameterId/assign', testCtrl.assignParameter);
 router.put('/tests/:testId/parameter-order', testCtrl.reorderParameters);

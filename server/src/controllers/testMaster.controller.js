@@ -1341,7 +1341,276 @@ async function commitUpload(req, res) {
   return res.json(await commitRows(rows));
 }
 
+
+// ===== CLIENT BULK UPLOAD - TESTS & PARAMETERS ==============================
+// A client (Master Manager) bulk-creates ITS OWN tests and parameters - the
+// same as Masters > Tests and Test Parameters one by one, never touching
+// Chief Admin's shared catalog or another client's rows:
+// - a row with TEST_CODE uses that existing test; with no TEST_CODE the test
+//   is found by TEST_NAME, or created (SERVICE_GROUP + PRICE needed);
+// - PARAMETER_CODE attaches an existing parameter (shared or the client's own)
+//   to the test, as "Assign an existing parameter" does;
+// - PARAMETER_NAME without a code reuses the test's parameter of that name,
+//   else creates the client's own parameter;
+// - RANGE_LOW / RANGE_HIGH add an age/gender range to the client's own parameter.
+const CLIENT_UPLOAD_COLUMNS = [
+  'TEST_CODE', 'TEST_NAME', 'SERVICE_GROUP', 'SAMPLE_TYPE', 'PRICE',
+  'PARAMETER_CODE', 'PARAMETER_NAME', 'UNIT', 'METHOD', 'IS_INTERPRETATION', 'NORMAL_RANGE_LOW', 'NORMAL_RANGE_HIGH',
+  'GENDER', 'AGE_MIN', 'AGE_MAX', 'AGE_UNIT', 'AGE_TO_UNIT', 'RANGE_LOW', 'RANGE_HIGH',
+];
+const MAX_CLIENT_UPLOAD_ROWS = 5000;
+
+// GET /api/masters/tests/client-upload/template
+async function clientUploadTemplate(req, res) {
+  const blank = Object.fromEntries(CLIENT_UPLOAD_COLUMNS.map((c) => [c, '']));
+  const rows = [
+    { ...blank, TEST_NAME: 'Vitamin D3 (25-OH)', SERVICE_GROUP: 'Biochemistry', SAMPLE_TYPE: 'Serum', PRICE: '1200', PARAMETER_NAME: 'Vitamin D3', UNIT: 'ng/mL', METHOD: 'CLIA', NORMAL_RANGE_LOW: '30', NORMAL_RANGE_HIGH: '100' },
+    { ...blank, TEST_NAME: 'Vitamin D3 (25-OH)', PARAMETER_NAME: 'Interpretation', IS_INTERPRETATION: 'Y' },
+    { ...blank, TEST_NAME: 'Anaemia Profile', SERVICE_GROUP: 'Haematology', SAMPLE_TYPE: 'EDTA Blood', PRICE: '900', PARAMETER_CODE: '(code of an existing parameter, e.g. Hemoglobin)' },
+    { ...blank, TEST_NAME: 'Anaemia Profile', PARAMETER_NAME: 'Serum Iron', UNIT: 'ug/dL', NORMAL_RANGE_LOW: '60', NORMAL_RANGE_HIGH: '170' },
+    { ...blank, TEST_NAME: 'Anaemia Profile', PARAMETER_NAME: 'Serum Iron', UNIT: 'ug/dL', GENDER: 'Female', AGE_MIN: '18', AGE_MAX: '60', AGE_UNIT: 'Years', RANGE_LOW: '50', RANGE_HIGH: '150' },
+  ];
+  const sheet = XLSX.utils.json_to_sheet(rows, { header: CLIENT_UPLOAD_COLUMNS });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Tests & Parameters');
+  // A second sheet listing the existing parameter codes this client can use.
+  const clientId = requesterClientId(req);
+  const params = await ParameterMaster.findAll({
+    where: { active: true, [Op.or]: [{ clientId: null }, { clientId }] },
+    attributes: ['parameterCode', 'parameterName', 'unit'],
+    include: [{ model: TestMaster, attributes: ['testName'] }],
+    order: [['parameterName', 'ASC']],
+  });
+  const list = XLSX.utils.json_to_sheet(params.map((p) => ({ PARAMETER_CODE: p.parameterCode, PARAMETER_NAME: p.parameterName, UNIT: p.unit || '', TEST: p.TestMaster?.testName || '' })));
+  XLSX.utils.book_append_sheet(workbook, list, 'Existing Parameters');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="client-test-parameter-template.xlsx"');
+  return res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
+}
+
+function parseClientUploadRows(buffer) {
+  const workbook = XLSX.read(buffer, { type: 'buffer', dense: true, cellText: false, cellHTML: false, cellFormula: false, cellStyles: false });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const s = (v) => String(v ?? '').trim();
+  return XLSX.utils.sheet_to_json(sheet, { defval: '' }).map((r, idx) => ({
+    row: idx + 2,
+    testCode: s(r.TEST_CODE),
+    testName: s(r.TEST_NAME),
+    serviceGroup: s(r.SERVICE_GROUP || r.TEST_CATEGORY),
+    sampleType: s(r.SAMPLE_TYPE),
+    price: s(r.PRICE),
+    parameterCode: s(r.PARAMETER_CODE),
+    parameterName: s(r.PARAMETER_NAME),
+    unit: s(r.UNIT),
+    method: s(r.METHOD),
+    isInterpretation: s(r.IS_INTERPRETATION).toUpperCase() === 'Y',
+    normalRangeLow: s(r.NORMAL_RANGE_LOW),
+    normalRangeHigh: s(r.NORMAL_RANGE_HIGH),
+    gender: normalizeGender(r.GENDER),
+    ageMin: s(r.AGE_MIN),
+    ageMax: s(r.AGE_MAX),
+    ageUnit: normalizeAgeUnit(r.AGE_UNIT),
+    ageMaxUnit: normalizeAgeUnit(r.AGE_TO_UNIT),
+    rangeLow: s(r.RANGE_LOW),
+    rangeHigh: s(r.RANGE_HIGH),
+  })).filter((r) => r.testCode || r.testName || r.parameterCode || r.parameterName);
+}
+
+/**
+ * Checks every row (and, with commit, writes them in one transaction - all
+ * or nothing). Returns { rows: [{ row, test, parameter, action, errors }],
+ * validRows, invalidRows, created: { tests, parameters, assigned, ranges } }.
+ */
+async function runClientUpload(buffer, clientId, commit) {
+  const rows = parseClientUploadRows(buffer);
+  if (rows.length > MAX_CLIENT_UPLOAD_ROWS) throw Object.assign(new Error(`At most ${MAX_CLIENT_UPLOAD_ROWS} rows per file`), { status: 400 });
+  const groups = await allGroupNames();
+  const groupByKey = new Map(groups.map((g) => [g.name.toLowerCase(), g.name]));
+
+  // Existing tests by code / name, and the parameters this client can use.
+  const codes = [...new Set(rows.map((r) => r.testCode).filter(Boolean))];
+  const names = [...new Set(rows.filter((r) => !r.testCode && r.testName).map((r) => r.testName.toLowerCase()))];
+  const byCode = new Map((codes.length ? await TestMaster.findAll({ where: { testCode: codes } }) : []).map((t) => [t.testCode.toLowerCase(), t]));
+  const byName = new Map();
+  if (names.length) {
+    const found = await TestMaster.findAll({ where: sequelize.where(sequelize.fn('lower', sequelize.fn('trim', sequelize.col('testName'))), { [Op.in]: names }) });
+    for (const t of found) if (!byName.has(t.testName.trim().toLowerCase())) byName.set(t.testName.trim().toLowerCase(), t);
+  }
+  const pCodes = [...new Set(rows.map((r) => r.parameterCode).filter(Boolean))];
+  const paramByCode = new Map((pCodes.length ? await ParameterMaster.findAll({
+    where: { parameterCode: pCodes, active: true, [Op.or]: [{ clientId: null }, { clientId }] },
+  }) : []).map((p) => [p.parameterCode.toLowerCase(), p]));
+
+  // A new test's group / price may be on any of its rows - take the first given.
+  const newTestInfo = new Map();
+  for (const r of rows) {
+    if (r.testCode || !r.testName || byName.has(r.testName.toLowerCase())) continue;
+    const info = newTestInfo.get(r.testName.toLowerCase()) || {};
+    newTestInfo.set(r.testName.toLowerCase(), {
+      name: info.name || r.testName,
+      group: info.group || r.serviceGroup,
+      price: info.price || r.price,
+      sampleType: info.sampleType || r.sampleType,
+    });
+  }
+
+  const checked = rows.map((r) => {
+    const errors = [];
+    let testLabel = r.testCode || r.testName;
+    let action = '';
+    if (r.testCode) {
+      const t = byCode.get(r.testCode.toLowerCase());
+      if (!t) errors.push(`TEST_CODE ${r.testCode} not found`);
+      else testLabel = `${t.testCode} ${t.testName}`;
+    } else if (!r.testName) {
+      errors.push('TEST_CODE or TEST_NAME is required');
+    } else if (!byName.has(r.testName.toLowerCase())) {
+      const info = newTestInfo.get(r.testName.toLowerCase());
+      if (!groupByKey.has((info.group || '').toLowerCase())) errors.push(`New test "${r.testName}": SERVICE_GROUP must be one of ${groups.map((g) => g.name).join(', ')}`);
+      if (info.price === '' || info.price == null || !Number.isFinite(Number(info.price)) || Number(info.price) < 0) errors.push(`New test "${r.testName}": PRICE is required (0 or more)`);
+      action = 'New test';
+    }
+    if (r.parameterCode) {
+      const p = paramByCode.get(r.parameterCode.toLowerCase());
+      if (!p) errors.push(`PARAMETER_CODE ${r.parameterCode} not found`);
+      else action = [action, `Attach ${p.parameterName}`].filter(Boolean).join(' + ');
+      if (p && (r.rangeLow || r.rangeHigh) && p.clientId !== clientId) errors.push('Ranges of a shared parameter are set in Test Parameters, not by upload');
+    } else if (r.parameterName) {
+      action = [action, 'Parameter'].filter(Boolean).join(' + ');
+    } else if (r.rangeLow || r.rangeHigh) {
+      errors.push('PARAMETER_NAME or PARAMETER_CODE is required for a range');
+    }
+    if (r.gender && !GENDER_OPTIONS.includes(r.gender)) errors.push(`GENDER must be one of ${GENDER_OPTIONS.join(', ')}`);
+    if (r.ageUnit && !AGE_UNIT_OPTIONS.includes(r.ageUnit)) errors.push(`AGE_UNIT must be one of ${AGE_UNIT_OPTIONS.join(', ')}`);
+    if (r.ageMaxUnit && !AGE_UNIT_OPTIONS.includes(r.ageMaxUnit)) errors.push(`AGE_TO_UNIT must be one of ${AGE_UNIT_OPTIONS.join(', ')}`);
+    if (r.ageMin && !/^\d+$/.test(r.ageMin)) errors.push('AGE_MIN must be a whole number');
+    if (r.ageMax && !/^\d+$/.test(r.ageMax)) errors.push('AGE_MAX must be a whole number');
+    if (r.rangeLow || r.rangeHigh) action = [action, 'Range'].filter(Boolean).join(' + ');
+    return { ...r, testLabel, action: action || 'Test only', errors };
+  });
+
+  const summary = {
+    rows: checked.slice(0, MAX_PREVIEW_ROWS).map(({ row, testLabel, parameterCode, parameterName, action, errors }) => ({
+      row, test: testLabel, parameter: parameterCode || parameterName || '', action, errors,
+    })),
+    totalRows: checked.length,
+    validRows: checked.filter((r) => !r.errors.length).length,
+    invalidRows: checked.filter((r) => r.errors.length).length,
+    errorRows: checked.filter((r) => r.errors.length).slice(0, MAX_PREVIEW_ERRORS).map(({ row, errors }) => ({ row, errors })),
+  };
+  if (!commit) return summary;
+  if (summary.invalidRows) throw Object.assign(new Error(`Fix the ${summary.invalidRows} row(s) with errors first - nothing was saved`), { status: 400, summary });
+
+  const created = { tests: 0, parameters: 0, assigned: 0, ranges: 0 };
+  await sequelize.transaction(async (transaction) => {
+    // Codes worked out once, then counted up (not one full scan per new row).
+    let tcN = 0;
+    for (const t of await TestMaster.findAll({ attributes: ['testCode'], transaction })) {
+      const m = t.testCode?.match(/^TC(\d+)$/i);
+      if (m) tcN = Math.max(tcN, parseInt(m[1], 10));
+    }
+    let pmN = 0;
+    for (const p of await ParameterMaster.findAll({ attributes: ['parameterCode'], transaction })) {
+      const m = p.parameterCode?.match(/(\d+)/);
+      if (m) pmN = Math.max(pmN, parseInt(m[1], 10));
+    }
+    const nextTestCode = () => { tcN += 1; return `TC${String(tcN).padStart(4, '0')}`; };
+    const nextParamCode = () => { pmN += 1; return `PARM${String(pmN).padStart(3, '0')}`; };
+
+    const testFor = async (r) => {
+      if (r.testCode) return byCode.get(r.testCode.toLowerCase());
+      const key = r.testName.toLowerCase();
+      if (byName.has(key)) return byName.get(key);
+      const info = newTestInfo.get(key);
+      const test = await TestMaster.create({
+        testCode: nextTestCode(), testName: info.name, category: groupByKey.get(info.group.toLowerCase()), sampleType: info.sampleType || null, testType: 'REGULAR',
+      }, { transaction });
+      await ClientTestPrice.create({ clientId, testId: test.id, price: Number(info.price) }, { transaction });
+      byName.set(key, test);
+      created.tests += 1;
+      return test;
+    };
+    // The test's parameters this client sees: its own rows plus assigned ones.
+    const paramsOf = new Map();
+    const testParams = async (test) => {
+      if (!paramsOf.has(test.id)) {
+        const own = await ParameterMaster.findAll({ where: { testId: test.id, [Op.or]: [{ clientId: null }, { clientId }] }, transaction });
+        const assigned = await test.getAssignedParameters({ joinTableAttributes: [], transaction });
+        paramsOf.set(test.id, [...own, ...assigned.filter((p) => !p.clientId || p.clientId === clientId)]);
+      }
+      return paramsOf.get(test.id);
+    };
+
+    for (const r of checked) {
+      const test = await testFor(r); // eslint-disable-line no-await-in-loop
+      let param = null;
+      if (r.parameterCode) {
+        param = paramByCode.get(r.parameterCode.toLowerCase());
+        const list = await testParams(test); // eslint-disable-line no-await-in-loop
+        if (!list.some((p) => p.id === param.id)) {
+          if (param.testId !== test.id) await test.addAssignedParameter(param, { transaction }); // eslint-disable-line no-await-in-loop
+          list.push(param);
+          created.assigned += 1;
+        }
+      } else if (r.parameterName) {
+        const list = await testParams(test); // eslint-disable-line no-await-in-loop
+        param = list.find((p) => p.parameterName.trim().toLowerCase() === r.parameterName.toLowerCase() && p.active !== false);
+        if (!param) {
+          const maxSeq = list.reduce((m, p) => Math.max(m, Number(p.sequence) || 0), 0);
+          param = await ParameterMaster.create({ // eslint-disable-line no-await-in-loop
+            testId: test.id, clientId, parameterCode: nextParamCode(), parameterName: r.parameterName,
+            unit: r.unit || null, method: r.method || null, isInterpretation: r.isInterpretation,
+            normalRangeLow: r.isInterpretation ? null : (r.normalRangeLow || null),
+            normalRangeHigh: r.isInterpretation ? null : (r.normalRangeHigh || null),
+            sequence: maxSeq + 1,
+          }, { transaction });
+          list.push(param);
+          created.parameters += 1;
+        }
+      }
+      if (param && (r.rangeLow || r.rangeHigh) && !param.isInterpretation) {
+        if (param.clientId !== clientId) throw Object.assign(new Error(`Row ${r.row}: ranges of a shared parameter are set in Test Parameters`), { status: 400 });
+        const row = {
+          parameterId: param.id, clientId: null, gender: r.gender || 'All',
+          ageMin: r.ageMin === '' ? null : Number(r.ageMin), ageMax: r.ageMax === '' ? null : Number(r.ageMax),
+          ageUnit: r.ageUnit || 'Years', ageMaxUnit: r.ageMaxUnit || r.ageUnit || 'Years',
+          normalRangeLow: r.rangeLow || null, normalRangeHigh: r.rangeHigh || null,
+        };
+        // The same range uploaded again is not added twice.
+        const same = await ParameterNormalRange.findOne({ where: { ...row }, transaction }); // eslint-disable-line no-await-in-loop
+        if (!same) { await ParameterNormalRange.create(row, { transaction }); created.ranges += 1; } // eslint-disable-line no-await-in-loop
+      }
+    }
+  });
+  return { ...summary, created };
+}
+
+// POST /api/masters/tests/client-upload/preview  (file)
+async function clientUploadPreview(req, res) {
+  if (!req.file) return res.status(400).json({ message: 'Excel/CSV file is required' });
+  try {
+    return res.json(await runClientUpload(req.file.buffer, requesterClientId(req), false));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message, ...err.summary });
+    throw err;
+  }
+}
+
+// POST /api/masters/tests/client-upload/commit  (same file again)
+async function clientUploadCommit(req, res) {
+  if (!req.file) return res.status(400).json({ message: 'Excel/CSV file is required' });
+  try {
+    const result = await runClientUpload(req.file.buffer, requesterClientId(req), true);
+    console.log(`Client ${requesterClientId(req)} bulk test upload: ${JSON.stringify(result.created)}`);
+    return res.json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message, ...err.summary });
+    throw err;
+  }
+}
+
 module.exports = {
+  clientUploadTemplate, clientUploadPreview, clientUploadCommit,
   createTest, listTests, updateTest, setClientSpecimen, testUsage, deleteTest, bulkTestAction, addParameter, assignParameter, addNormalRange, deleteNormalRange, updateNormalRange, reorderParameters, setParameterSequence, removeParameter, restoreHiddenParameter, updateParameterDetails,
   downloadTemplate, previewUpload, commitUpload, listTestGroups, createTestGroup, setParameterTrend, setNormalRangeText, resetParameterRanges,
 };

@@ -69,6 +69,11 @@ export default function Masters() {
   const [pkgPreview, setPkgPreview] = useState(null);
   const [pkgFile, setPkgFile] = useState(null);
   const [pkgUploadMessage, setPkgUploadMessage] = useState('');
+  // Tests & parameters bulk upload (client's own tests / parameters / ranges).
+  const [tpFile, setTpFile] = useState(null);
+  const [tpPreview, setTpPreview] = useState(null);
+  const [tpMessage, setTpMessage] = useState('');
+  const [tpBusy, setTpBusy] = useState(false);
 
   const [error, setError] = useState('');
   const [tab, setTab] = useState('tests');
@@ -236,22 +241,73 @@ export default function Masters() {
 
   async function handlePkgPreview(e) {
     e.preventDefault();
-    if (!pkgFile) return;
+    setPkgUploadMessage('');
+    if (!pkgFile) { setPkgUploadMessage('Choose an Excel/CSV file first.'); return; }
     const formData = new FormData();
     formData.append('file', pkgFile);
-    const { data } = await api.post('/masters/packages/upload/preview', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-    setPkgPreview(data);
+    try {
+      const { data } = await api.post('/masters/packages/upload/preview', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setPkgPreview(data);
+    } catch (err) {
+      setPkgUploadMessage(err.response?.data?.message || 'Preview failed');
+    }
   }
 
   async function handlePkgCommit() {
-    const rows = pkgPreview.preview.filter((r) => r.valid).map((r) => ({ packageCode: r.packageCode, price: r.price }));
-    const { data } = await api.post('/masters/packages/upload/commit', { rows });
-    setPkgUploadMessage(`Uploaded: ${data.success.length} succeeded, ${data.errors.length} failed.`);
-    setPkgPreview(null);
-    setPkgFile(null);
-    loadAll();
+    const rows = pkgPreview.preview.filter((r) => r.valid).map((r) => ({
+      packageCode: r.packageCode, packageName: r.packageName, price: r.price, testIds: r.testIds,
+    }));
+    try {
+      const { data } = await api.post('/masters/packages/upload/commit', { rows });
+      const made = data.success.filter((s) => s.created).length;
+      setPkgUploadMessage(`Uploaded: ${data.success.length} succeeded (${made} new), ${data.errors.length} failed.`);
+      setPkgPreview(null);
+      setPkgFile(null);
+      loadAll();
+    } catch (err) {
+      setPkgUploadMessage(err.response?.data?.message || 'Upload failed');
+    }
+  }
+
+  async function sendTpFile(step) {
+    const formData = new FormData();
+    formData.append('file', tpFile);
+    return api.post(`/masters/tests/client-upload/${step}`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+  }
+
+  async function handleTpPreview(e) {
+    e.preventDefault();
+    setTpMessage('');
+    setTpPreview(null);
+    if (!tpFile) { setTpMessage('Choose an Excel/CSV file first.'); return; }
+    setTpBusy(true);
+    try {
+      const { data } = await sendTpFile('preview');
+      setTpPreview(data);
+    } catch (err) {
+      setTpMessage(err.response?.data?.message || 'Preview failed');
+    } finally {
+      setTpBusy(false);
+    }
+  }
+
+  async function handleTpCommit() {
+    setTpBusy(true);
+    try {
+      const { data } = await sendTpFile('commit');
+      const c = data.created || {};
+      setTpMessage(`Uploaded: ${c.tests || 0} new tests, ${c.parameters || 0} new parameters, ${c.assigned || 0} existing parameters attached, ${c.ranges || 0} ranges.`);
+      setTpPreview(null);
+      setTpFile(null);
+      loadAll();
+    } catch (err) {
+      setTpMessage(err.response?.data?.message || 'Upload failed');
+      if (err.response?.data?.rows) setTpPreview(err.response.data);
+    } finally {
+      setTpBusy(false);
+    }
   }
 
   // Active/Inactive here is for this clinic only - the shared Test Master and
@@ -579,6 +635,49 @@ export default function Masters() {
 
       {tab === 'bulk' && (
         <div className="bulk-grid">
+          <div className="bulk-box" style={{ gridColumn: '1 / -1' }}>
+            <div className="pkg-form-title">Tests &amp; parameters</div>
+            <p className="cell-sub">
+              Add new tests, attach existing parameters by PARAMETER_CODE, create new parameters and their normal ranges - one row per parameter / range.
+              Columns: TEST_CODE (blank = new test), TEST_NAME, SERVICE_GROUP, SAMPLE_TYPE, PRICE, PARAMETER_CODE, PARAMETER_NAME, UNIT, METHOD,
+              GENDER, AGE_MIN, AGE_MAX, AGE_UNIT, RANGE_LOW, RANGE_HIGH. The template's second sheet lists the existing parameter codes.
+              Nothing is saved unless every row is valid.
+            </p>
+            <form onSubmit={handleTpPreview} className="masters-row">
+              <button type="button" className="secondary" onClick={() => downloadFile('/masters/tests/client-upload/template', 'test-parameter-template.xlsx')}>
+                Template
+              </button>
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setTpFile(e.target.files[0]); setTpPreview(null); }} />
+              <button type="submit" disabled={tpBusy}>{tpBusy ? 'Checking…' : 'Preview'}</button>
+            </form>
+            {tpPreview && (
+              <>
+                <p className="cell-sub">
+                  {tpPreview.validRows} valid, {tpPreview.invalidRows} invalid of {tpPreview.totalRows} rows
+                  {tpPreview.totalRows > tpPreview.rows.length ? ` (first ${tpPreview.rows.length} shown)` : ''}.
+                </p>
+                <div style={{ maxHeight: 360, overflow: 'auto' }}>
+                  <table className="orders-table">
+                    <thead><tr><th>Row</th><th>Test</th><th>Parameter</th><th>Action</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {tpPreview.rows.map((r) => (
+                        <tr key={r.row}>
+                          <td>{r.row}</td><td>{r.test}</td><td>{r.parameter}</td><td>{r.action}</td>
+                          <td>{r.errors.length === 0 ? <span className="badge PAID">Valid</span> : <span className="badge EXPIRED">{r.errors.join('; ')}</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {tpPreview.invalidRows > 0 && <p className="cell-sub">Fix the invalid rows and preview again - the upload saves all rows or none.</p>}
+                <button onClick={handleTpCommit} disabled={tpBusy || tpPreview.invalidRows > 0 || tpPreview.validRows === 0} style={{ marginTop: 8 }}>
+                  {tpBusy ? 'Uploading…' : `Upload ${tpPreview.validRows} Rows`}
+                </button>
+              </>
+            )}
+            {tpMessage && <p className="cell-sub">{tpMessage}</p>}
+          </div>
+
           <div className="bulk-box">
             <div className="pkg-form-title">Test prices</div>
             <p className="cell-sub">Excel columns: TEST_CODE, TEST_NAME, PRICE{branchSelected ? ` - uploads set ${priceLocation.name}'s own prices` : ''}</p>
@@ -613,10 +712,10 @@ export default function Masters() {
           </div>
 
           <div className="bulk-box">
-            <div className="pkg-form-title">Package prices</div>
-            <p className="cell-sub">Excel columns: PACKAGE_CODE, PACKAGE_NAME, PRICE</p>
+            <div className="pkg-form-title">Packages</div>
+            <p className="cell-sub">Excel columns: PACKAGE_CODE (blank = new package), PACKAGE_NAME, PRICE, INCLUDED_TESTS (test codes or names, comma-separated; blank keeps the package's tests). The template lists your packages and a "Test Codes" sheet.</p>
             <form onSubmit={handlePkgPreview} className="masters-row">
-              <button type="button" className="secondary" onClick={() => downloadFile('/masters/packages/template', 'package-price-template.xlsx')}>
+              <button type="button" className="secondary" onClick={() => downloadFile('/masters/packages/template', 'package-template.xlsx')}>
                 Template
               </button>
               <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => setPkgFile(e.target.files[0])} />
@@ -626,11 +725,12 @@ export default function Masters() {
               <>
                 <p className="cell-sub">{pkgPreview.validRows} valid, {pkgPreview.invalidRows} invalid of {pkgPreview.totalRows} rows.</p>
                 <table className="orders-table">
-                  <thead><tr><th>Row</th><th>Package Code</th><th>Price</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Row</th><th>Package</th><th>Name</th><th>Price</th><th>Included Tests</th><th>Status</th></tr></thead>
                   <tbody>
                     {pkgPreview.preview.map((r) => (
                       <tr key={r.row}>
-                        <td>{r.row}</td><td>{r.packageCode}</td><td>{r.price}</td>
+                        <td>{r.row}</td><td>{r.packageCode || <span className="badge">New</span>}</td><td>{r.packageName}</td><td>{r.price}</td>
+                        <td>{r.tests || <span className="cell-sub">unchanged</span>}</td>
                         <td>{r.valid ? <span className="badge PAID">Valid</span> : <span className="badge EXPIRED">{r.errors.join('; ')}</span>}</td>
                       </tr>
                     ))}

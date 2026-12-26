@@ -1,5 +1,6 @@
 const XLSX = require('xlsx');
-const { Package, TestMaster } = require('../models');
+const { Op } = require('sequelize');
+const { sequelize, Package, TestMaster } = require('../models');
 
 // The client's next package code: "PKG" + the number after its highest
 // PKG number (PKG001, PKG002 ...). Codes are per client.
@@ -81,22 +82,75 @@ async function updatePackage(req, res) {
   return res.json(pkg);
 }
 
+// Tests in a package, as written in the sheet: test codes or exact test
+// names, separated by commas (e.g. "TC0001, TC0005, Lipid Profile"). A name
+// that itself has commas ("1, 25-Dihydroxy Vitamin D") is matched by joining
+// neighbouring pieces - the longest match wins.
+const MAX_NAME_PIECES = 5;
+const normName = (s) => String(s || '').toLowerCase().replace(/\s*,\s*/g, ',').replace(/\s+/g, ' ').trim();
+async function resolveIncludedTests(text) {
+  const pieces = String(text || '').split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
+  if (!pieces.length) return { tests: [], missing: [] };
+  const candidates = new Set();
+  for (let i = 0; i < pieces.length; i += 1) {
+    for (let j = i + 1; j <= Math.min(pieces.length, i + MAX_NAME_PIECES); j += 1) candidates.add(normName(pieces.slice(i, j).join(',')));
+  }
+  const list = [...candidates];
+  const found = await TestMaster.findAll({
+    where: {
+      [Op.or]: [
+        sequelize.where(sequelize.fn('lower', sequelize.col('testCode')), { [Op.in]: list }),
+        sequelize.where(
+          sequelize.fn('lower', sequelize.fn('trim', sequelize.fn('regexp_replace', sequelize.fn('regexp_replace', sequelize.col('testName'), '\\s*,\\s*', ',', 'g'), '\\s+', ' ', 'g'))),
+          { [Op.in]: list },
+        ),
+      ],
+    },
+    attributes: ['id', 'testCode', 'testName'],
+  });
+  const byCode = new Map(found.map((t) => [t.testCode.toLowerCase(), t]));
+  const byName = new Map();
+  for (const t of found) if (!byName.has(normName(t.testName))) byName.set(normName(t.testName), t);
+  const tests = [];
+  const missing = [];
+  let i = 0;
+  while (i < pieces.length) {
+    let hit = null;
+    let next = i + 1;
+    for (let j = Math.min(pieces.length, i + MAX_NAME_PIECES); j > i; j -= 1) {
+      const key = normName(pieces.slice(i, j).join(','));
+      const t = (j === i + 1 && byCode.get(key)) || byName.get(key);
+      if (t) { hit = t; next = j; break; }
+    }
+    if (!hit) missing.push(pieces[i]);
+    else if (!tests.some((x) => x.id === hit.id)) tests.push(hit);
+    i = next;
+  }
+  return { tests, missing };
+}
+
 // GET /api/masters/packages/template
+// Columns: PACKAGE_CODE (blank = new package), PACKAGE_NAME, PRICE,
+// INCLUDED_TESTS (test codes or names, comma-separated; blank = keep the
+// package's tests). Lists the client's packages with their tests today.
 async function downloadTemplate(req, res) {
   const { clientId } = req.user;
-  const packages = await Package.findAll({ where: { clientId }, order: [['packageCode', 'ASC']] });
+  const packages = await Package.findAll({ where: { clientId }, include: [TestMaster], order: [['packageCode', 'ASC']] });
 
   const rows = packages.length
-    ? packages.map((p) => ({ PACKAGE_CODE: p.packageCode, PACKAGE_NAME: p.packageName, PRICE: p.price }))
-    : [{ PACKAGE_CODE: 'PKG001', PACKAGE_NAME: 'Example Package', PRICE: 999 }];
+    ? packages.map((p) => ({ PACKAGE_CODE: p.packageCode, PACKAGE_NAME: p.packageName, PRICE: p.price, INCLUDED_TESTS: (p.TestMasters || []).map((t) => t.testCode).join(', ') }))
+    : [{ PACKAGE_CODE: '', PACKAGE_NAME: 'Example Package (new - leave PACKAGE_CODE blank)', PRICE: 999, INCLUDED_TESTS: 'TC0001, TC0002' }];
 
-  const sheet = XLSX.utils.json_to_sheet(rows);
+  const sheet = XLSX.utils.json_to_sheet(rows, { header: ['PACKAGE_CODE', 'PACKAGE_NAME', 'PRICE', 'INCLUDED_TESTS'] });
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, 'Package Prices');
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Packages');
+  // The test codes the client can put in INCLUDED_TESTS.
+  const tests = await TestMaster.findAll({ attributes: ['testCode', 'testName', 'category'], order: [['testName', 'ASC']] });
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(tests.map((t) => ({ TEST_CODE: t.testCode, TEST_NAME: t.testName, GROUP: t.category || '' }))), 'Test Codes');
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', 'attachment; filename="package-price-template.xlsx"');
+  res.setHeader('Content-Disposition', 'attachment; filename="package-template.xlsx"');
   return res.send(buffer);
 }
 
@@ -111,25 +165,35 @@ async function previewUpload(req, res) {
 
   const codes = [...new Set(rows.map((r) => String(r.PACKAGE_CODE || '').trim()).filter(Boolean))];
   const packages = await Package.findAll({ where: { clientId, packageCode: codes } });
-  const packageByCode = new Map(packages.map((p) => [p.packageCode, p]));
+  const packageByCode = new Map(packages.map((p) => [p.packageCode.toUpperCase(), p]));
 
-  const preview = rows.map((r, idx) => {
+  const preview = [];
+  for (const [idx, r] of rows.entries()) {
     const packageCode = String(r.PACKAGE_CODE || '').trim();
-    const price = Number(r.PRICE);
+    const packageName = String(r.PACKAGE_NAME || '').trim();
+    const priceText = String(r.PRICE ?? '').trim();
+    const price = Number(priceText);
+    const isNew = !packageCode;
     const errors = [];
-    if (!packageCode) errors.push('PACKAGE_CODE is missing');
-    else if (!packageByCode.has(packageCode)) errors.push(`Unknown PACKAGE_CODE: ${packageCode}`);
-    if (Number.isNaN(price) || price < 0) errors.push('PRICE is invalid');
-
-    return {
+    if (!isNew && !packageByCode.has(packageCode.toUpperCase())) errors.push(`Unknown PACKAGE_CODE: ${packageCode} (leave it blank for a new package)`);
+    if (priceText === '' || Number.isNaN(price) || price < 0) errors.push('PRICE is invalid');
+    if (isNew && !packageName) errors.push('PACKAGE_NAME is required for a new package');
+    const { tests, missing } = await resolveIncludedTests(r.INCLUDED_TESTS); // eslint-disable-line no-await-in-loop
+    if (missing.length) errors.push(`Test not found: ${missing.join(', ')}`);
+    if (isNew && tests.length === 0 && !missing.length) errors.push('INCLUDED_TESTS is required for a new package');
+    if (!packageCode && !packageName && priceText === '' && !String(r.INCLUDED_TESTS || '').trim()) continue; // empty line
+    preview.push({
       row: idx + 2,
-      packageCode,
-      packageName: r.PACKAGE_NAME,
+      packageCode: isNew ? '' : packageByCode.get(packageCode.toUpperCase())?.packageCode || packageCode,
+      packageName,
       price,
+      isNew,
+      testIds: tests.map((t) => t.id),
+      tests: tests.map((t) => t.testCode).join(', '),
       valid: errors.length === 0,
       errors,
-    };
-  });
+    });
+  }
 
   return res.json({
     totalRows: preview.length,
@@ -139,7 +203,8 @@ async function previewUpload(req, res) {
   });
 }
 
-// POST /api/masters/packages/upload/commit  { rows: [{ packageCode, price }] }
+// POST /api/masters/packages/upload/commit
+// { rows: [{ packageCode ('' = new), packageName, price, testIds }] }
 async function commitUpload(req, res) {
   const { clientId } = req.user;
   const { rows } = req.body;
@@ -149,13 +214,27 @@ async function commitUpload(req, res) {
 
   const results = { success: [], errors: [] };
   for (const row of rows) {
-    const pkg = await Package.findOne({ where: { clientId, packageCode: row.packageCode } });
-    if (!pkg || Number.isNaN(Number(row.price))) {
-      results.errors.push({ packageCode: row.packageCode, reason: 'Invalid package code or price' });
+    const price = Number(row.price);
+    const testIds = Array.isArray(row.testIds) ? [...new Set(row.testIds.map(Number).filter(Boolean))] : [];
+    const tests = testIds.length ? await TestMaster.findAll({ where: { id: testIds } }) : []; // eslint-disable-line no-await-in-loop
+    if (Number.isNaN(price) || price < 0 || tests.length !== testIds.length) {
+      results.errors.push({ packageCode: row.packageCode, reason: 'Invalid price or tests' });
       continue;
     }
-    if (pkg.price != row.price) await pkg.update({ price: row.price });
-    results.success.push({ packageCode: row.packageCode, price: row.price });
+    if (!row.packageCode) {
+      const name = String(row.packageName || '').trim();
+      if (!name || !tests.length) { results.errors.push({ packageCode: name, reason: 'Name and tests are required for a new package' }); continue; }
+      const pkg = await Package.create({ clientId, packageCode: await nextPackageCode(clientId), packageName: name, price }); // eslint-disable-line no-await-in-loop
+      await pkg.setTestMasters(tests); // eslint-disable-line no-await-in-loop
+      results.success.push({ packageCode: pkg.packageCode, price, created: true });
+      continue;
+    }
+    const pkg = await Package.findOne({ where: { clientId, packageCode: row.packageCode } }); // eslint-disable-line no-await-in-loop
+    if (!pkg) { results.errors.push({ packageCode: row.packageCode, reason: 'Unknown package code' }); continue; }
+    const name = String(row.packageName || '').trim();
+    await pkg.update({ price, ...(name && { packageName: name }) }); // eslint-disable-line no-await-in-loop
+    if (tests.length) await pkg.setTestMasters(tests); // eslint-disable-line no-await-in-loop
+    results.success.push({ packageCode: row.packageCode, price });
   }
 
   return res.json(results);
