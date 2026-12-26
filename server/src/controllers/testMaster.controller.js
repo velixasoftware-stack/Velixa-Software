@@ -546,6 +546,61 @@ async function addParameter(req, res) {
 // so editing them later (e.g. updating a range) updates every test that uses
 // it. Idempotent: assigning the same parameter twice, or a parameter that's
 // already this test's own, is a harmless no-op.
+// GET /api/test-config/parameters/search?q=hemo&testId=12
+// The "assign an existing parameter" search: every active parameter this
+// client may use (universal or its own) whose name or code contains q - not
+// only those on the tests it runs. onTest marks ones already on testId.
+// An exact code that can't be used comes back with a reason instead.
+async function searchParameters(req, res) {
+  const clientId = requesterClientId(req);
+  const q = String(req.query.q || '').trim();
+  const testId = Number(req.query.testId) || null;
+  if (!q) return res.json({ results: [] });
+  const like = `%${q.toLowerCase().replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const params = await ParameterMaster.findAll({
+    where: {
+      active: true,
+      ...(clientId ? { [Op.and]: [{ [Op.or]: [{ clientId: null }, { clientId }] }] } : { clientId: null }),
+      [Op.or]: [
+        sequelize.where(sequelize.fn('lower', sequelize.col('parameterName')), { [Op.like]: like }),
+        sequelize.where(sequelize.fn('lower', sequelize.col('parameterCode')), { [Op.like]: like }),
+      ],
+    },
+    include: [{ model: TestMaster, attributes: ['testCode', 'testName'] }],
+    order: [
+      [sequelize.literal(`CASE WHEN lower("ParameterMaster"."parameterCode") = ${sequelize.escape(q.toLowerCase())} THEN 0 ELSE 1 END`), 'ASC'],
+      ['parameterName', 'ASC'],
+    ],
+    limit: 25,
+  });
+
+  let onTest = new Set();
+  if (testId) {
+    const test = await TestMaster.findByPk(testId);
+    if (test) {
+      const assigned = await test.getAssignedParameters({ attributes: ['id'], joinTableAttributes: [] });
+      const hidden = await hiddenParameterKeys(clientId);
+      const ids = params.filter((p) => p.testId === testId).map((p) => p.id).concat(assigned.map((p) => p.id));
+      onTest = new Set(ids.filter((id) => !hidden.has(hiddenKey(testId, id))));
+    }
+  }
+
+  let reason = '';
+  if (!params.some((p) => p.parameterCode.toLowerCase() === q.toLowerCase())) {
+    const exact = await ParameterMaster.findOne({ where: sequelize.where(sequelize.fn('lower', sequelize.col('parameterCode')), q.toLowerCase()) });
+    if (exact && !exact.active) reason = `${exact.parameterCode} (${exact.parameterName}) is inactive in the Test Master`;
+    else if (exact && clientId && exact.clientId && exact.clientId !== clientId) reason = `${exact.parameterCode} is another client's own parameter - it can't be used here`;
+  }
+
+  return res.json({
+    reason,
+    results: params.map((p) => ({
+      id: p.id, parameterCode: p.parameterCode, parameterName: p.parameterName, unit: p.unit,
+      testName: p.TestMaster ? p.TestMaster.testName : '', own: !!p.clientId, onTest: onTest.has(p.id),
+    })),
+  });
+}
+
 async function assignParameter(req, res) {
   const test = await TestMaster.findByPk(req.params.testId);
   if (!test) return res.status(404).json({ message: 'Test not found' });
@@ -568,6 +623,8 @@ async function assignParameter(req, res) {
     const alreadyLinked = await test.hasAssignedParameter(parameter);
     if (!alreadyLinked) await test.addAssignedParameter(parameter);
   }
+  // Assigning one this client had removed from the test brings it back.
+  if (clientId) await ClientHiddenParameter.destroy({ where: { clientId, testId: test.id, parameterId: parameter.id } });
   return res.status(200).json(parameter);
 }
 
@@ -1610,7 +1667,7 @@ async function clientUploadCommit(req, res) {
 }
 
 module.exports = {
-  clientUploadTemplate, clientUploadPreview, clientUploadCommit,
+  clientUploadTemplate, clientUploadPreview, clientUploadCommit, searchParameters,
   createTest, listTests, updateTest, setClientSpecimen, testUsage, deleteTest, bulkTestAction, addParameter, assignParameter, addNormalRange, deleteNormalRange, updateNormalRange, reorderParameters, setParameterSequence, removeParameter, restoreHiddenParameter, updateParameterDetails,
   downloadTemplate, previewUpload, commitUpload, listTestGroups, createTestGroup, setParameterTrend, setNormalRangeText, resetParameterRanges,
 };

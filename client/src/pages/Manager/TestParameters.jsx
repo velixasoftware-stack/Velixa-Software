@@ -111,33 +111,21 @@ export default function TestParameters() {
     });
   }, [tests, search, categoryFilter]);
 
-  // Every parameter already defined on any test, deduplicated by id and
-  // flattened for the "assign an existing parameter" search in the Add
-  // Parameter modal - so a parameter like "Hemoglobin" doesn't need to be
-  // recreated for every test it belongs to. Assigning shares the same row
-  // (code, unit, method, ranges) rather than duplicating it, so updating a
-  // range later updates it everywhere it's assigned.
-  const existingParamLibrary = useMemo(() => {
-    const seen = new Map();
-    // Searched across every test - not only the ones active for this clinic -
-    // so a parameter defined on a test the clinic doesn't run is still found.
-    for (const t of allTests) {
-      for (const p of t.ParameterMasters || []) {
-        if (!seen.has(p.id)) seen.set(p.id, { ...p, testName: t.testName });
-      }
-    }
-    return [...seen.values()];
-  }, [allTests]);
-
-  const paramCopyMatches = useMemo(() => {
-    const q = paramCopySearch.trim().toLowerCase();
-    if (!q) return [];
-    const alreadyOnTest = new Set((selectedTest?.ParameterMasters || []).map((p) => p.id));
-    return existingParamLibrary
-      // Matches the parameter name or its code (e.g. "hemo" or "PARM012").
-      .filter((p) => !alreadyOnTest.has(p.id) && (p.parameterName.toLowerCase().includes(q) || (p.parameterCode || '').toLowerCase().includes(q)))
-      .slice(0, 15);
-  }, [existingParamLibrary, paramCopySearch, selectedTest]);
+  // "Assign an existing parameter": searched on the server (name or code)
+  // across every parameter this clinic may use - not only those on its tests.
+  const [paramSearch, setParamSearch] = useState({ q: '', loading: false, results: [], reason: '' });
+  useEffect(() => {
+    const q = paramCopySearch.trim();
+    if (!q || !showParamModal) { setParamSearch({ q: '', loading: false, results: [], reason: '' }); return undefined; }
+    setParamSearch((s) => ({ ...s, loading: true }));
+    const timer = setTimeout(() => {
+      api.get('/test-config/parameters/search', { params: { q, testId: selectedTestId || undefined } })
+        .then(({ data }) => setParamSearch({ q, loading: false, results: data.results || [], reason: data.reason || '' }))
+        .catch((err) => setParamSearch({ q, loading: false, results: [], reason: err.response?.data?.message || 'Search failed' }));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [paramCopySearch, selectedTestId, showParamModal]);
+  const paramCopyMatches = paramSearch.results;
 
   async function assignExistingParam(p) {
     if (savingParam) return;
@@ -479,7 +467,7 @@ It will no longer appear on result entry. Reports already released keep their va
             <h2>Add Parameter — {selectedTest.testName}</h2>
             <p style={{ fontSize: 13, color: '#64748b' }}>The parameter code is generated automatically - no need to type one.</p>
 
-            <div style={{ marginBottom: 14, position: 'relative' }}>
+            <div style={{ marginBottom: 14 }}>
               <label><span>Assign an existing parameter (optional)</span>
                 <input
                   value={paramCopySearch}
@@ -492,30 +480,36 @@ It will no longer appear on result entry. Reports already released keep their va
                 everywhere it's used, so updating its range here updates it for every test that uses it too.
                 No need to fill the form below.
               </p>
-              {paramCopySearch.trim() && paramCopyMatches.length === 0 && (
-                <p style={{ fontSize: 12, color: '#b45309', margin: '4px 0 0' }}>No existing parameter matches "{paramCopySearch.trim()}" - create it below.</p>
+              {paramCopySearch.trim() && paramSearch.loading && paramCopyMatches.length === 0 && (
+                <p style={{ fontSize: 12, color: '#64748b', margin: '4px 0 0' }}>Searching…</p>
+              )}
+              {paramCopySearch.trim() && !paramSearch.loading && paramCopyMatches.length === 0 && (
+                <p style={{ fontSize: 12, color: '#b45309', margin: '4px 0 0' }}>
+                  {paramSearch.reason || `No existing parameter matches "${paramCopySearch.trim()}" - create it below.`}
+                </p>
               )}
               {paramCopyMatches.length > 0 && (
                 <div style={{
-                  position: 'absolute', zIndex: 5, top: '100%', left: 0, right: 0,
-                  background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8,
-                  boxShadow: '0 8px 20px -6px rgba(15,23,42,0.15)', maxHeight: 220, overflowY: 'auto',
+                  marginTop: 6, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8,
+                  boxShadow: '0 8px 20px -6px rgba(15,23,42,0.15)', maxHeight: 240, overflowY: 'auto',
                 }}>
                   {paramCopyMatches.map((p) => (
                     <button
                       type="button"
                       key={p.id}
                       onClick={() => assignExistingParam(p)}
-                      disabled={savingParam}
+                      disabled={savingParam || p.onTest}
+                      title={p.onTest ? 'Already on this test' : 'Attach to this test'}
                       style={{
                         display: 'block', width: '100%', textAlign: 'left', background: 'transparent',
                         color: '#1a1a1a', border: 'none', borderBottom: '1px solid #f1f5f9',
-                        padding: '8px 12px', fontSize: 13, borderRadius: 0,
+                        padding: '8px 12px', fontSize: 13, borderRadius: 0, opacity: p.onTest ? 0.55 : 1,
                       }}
                     >
                       <strong>{p.parameterName}</strong>
                       {p.parameterCode && <span style={{ color: '#0f766e', fontWeight: 600 }}> [{p.parameterCode}]</span>}
-                      <span style={{ color: '#64748b' }}> — {p.unit || 'no unit'} · from {p.testName}</span>
+                      <span style={{ color: '#64748b' }}> — {p.unit || 'no unit'}{p.testName ? ` · from ${p.testName}` : ''}</span>
+                      {p.onTest && <span style={{ color: '#b45309', fontWeight: 600 }}> · already on this test</span>}
                     </button>
                   ))}
                 </div>
@@ -537,16 +531,6 @@ It will no longer appear on result entry. Reports already released keep their va
                 <label><span>Method</span>
                   <input value={paramForm.method} onChange={(e) => setParamForm((f) => ({ ...f, method: e.target.value }))} placeholder="e.g. Photometry" />
                 </label>
-                {!paramForm.isInterpretation && (
-                  <>
-                    <label><span>Default Range Low</span>
-                      <input value={paramForm.normalRangeLow} onChange={(e) => setParamForm((f) => ({ ...f, normalRangeLow: e.target.value }))} />
-                    </label>
-                    <label><span>Default Range High</span>
-                      <input value={paramForm.normalRangeHigh} onChange={(e) => setParamForm((f) => ({ ...f, normalRangeHigh: e.target.value }))} />
-                    </label>
-                  </>
-                )}
               </div>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
@@ -576,8 +560,7 @@ It will no longer appear on result entry. Reports already released keep their va
               ) : (
                 <div style={{ marginTop: 10 }}>
                   <p style={{ fontSize: 13, color: '#64748b', marginBottom: 6 }}>
-                    Optional age/gender-specific ranges (e.g. Male 18-60, Female 18-60). The default range above is
-                    used whenever a patient doesn't match any of these.
+                    Optional normal ranges - add a row for all patients, or age/gender-specific rows (e.g. Male 18-60, Female 18-60).
                   </p>
                   {rangeRows.map((r, idx) => (
                     <div key={idx} className="form-grid" style={rangeGridStyle}>
