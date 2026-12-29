@@ -121,7 +121,7 @@ function rangeWithUnit(p) {
 }
 
 function ParamTableHead() {
-  return <thead><tr><th>Parameter</th><th>Result</th><th>Bio. Ref. Interval</th><th>Method</th></tr></thead>;
+  return <thead><tr><th>Parameter</th><th>Result</th><th>Bio. Ref. Interval</th></tr></thead>;
 }
 
 /**
@@ -134,14 +134,14 @@ function ParamTableHead() {
  */
 function SignatureBlock({ doctor }) {
   return (
-    <div style={{ paddingTop: 40, display: 'flex', justifyContent: 'flex-end' }}>
+    <div style={{ paddingTop: 24, display: 'flex', justifyContent: 'flex-end' }}>
       <div style={{ textAlign: 'center' }}>
         {doctor.signatureUrl && (
-          <img src={doctor.signatureUrl} alt="Signature" style={{ height: 50, display: 'block', margin: '0 auto 4px' }} />
+          <img src={doctor.signatureUrl} alt="Signature" style={{ height: 32, maxWidth: 120, objectFit: 'contain', display: 'block', margin: '0 auto 2px' }} />
         )}
-        <div style={{ minWidth: 160 }}>
-          <strong style={{ fontSize: 16 }}>{doctor.name}</strong>
-          {doctor.designation && <div style={{ fontSize: 14, color: '#475569', marginTop: 2 }}>{doctor.designation}</div>}
+        <div style={{ minWidth: 140 }}>
+          <strong style={{ fontSize: 12 }}>{doctor.name}</strong>
+          {doctor.designation && <div style={{ fontSize: 10.5, color: '#475569', marginTop: 1 }}>{doctor.designation}</div>}
         </div>
       </div>
     </div>
@@ -234,11 +234,14 @@ function addTestUnits(units, t, testIdx, trendRows = []) {
     key: `t${testIdx}-r-${p.parameterName}`, kind: 'row', testIdx,
     node: (
       <tr>
-        <td>{p.parameterName}</td>
+        <td>
+          {p.parameterName}
+          {/* Method in small text under the parameter name. */}
+          {p.method && p.method.trim() && <div className="report-param-method">{p.method.trim()}</div>}
+        </td>
         <td style={p.isAbnormal ? { color: '#b91c1c', fontWeight: 700 } : undefined}>{p.value}</td>
         {/* The printed Normal Range text when set (may be several lines), else low - high - with the unit after it. */}
         <td className="report-ref-range">{rangeWithUnit(p)}</td>
-        <td className="report-param-method">{(p.method && p.method.trim()) || '—'}</td>
       </tr>
     ),
   }));
@@ -676,7 +679,7 @@ export default function LabReport({ publicToken } = {}) {
         <div className={`report-print-page report-measure-body${pageClass}`} style={pageStyle}><div data-probe="body" style={{ height: '100%' }} /></div>
         <div className="report-print-page" style={{ height: 'auto' }}>
           <div className="report-test-block" data-probe="title"><h4 className="report-test-title">Title (contd.)</h4></div>
-          <table className="report-param-table"><thead data-probe="thead"><tr><th>Parameter</th><th>Result</th><th>Bio. Ref. Interval</th><th>Method</th></tr></thead></table>
+          <table className="report-param-table"><thead data-probe="thead"><tr><th>Parameter</th><th>Result</th><th>Bio. Ref. Interval</th></tr></thead></table>
           {units.map((u) => {
             if (u.kind === 'title') {
               return <div key={u.key} data-unit={u.key} className="report-test-block"><h4 className="report-test-title">{u.title}</h4></div>;

@@ -8,7 +8,7 @@ const { StoredFile } = require('../models');
  * Mirrors the printed report (client/src/pages/Lab/LabReport.jsx): the lab's
  * letterhead (a full A4 page as each page's background, or a header strip),
  * the patient details box on every page, each service group's name, tests
- * with Parameter | Result | Bio. Ref. Interval | Method (abnormal in red),
+ * with Parameter (method below it) | Result | Bio. Ref. Interval (abnormal in red),
  * interpretation / sample type / remarks, signatures and page numbers.
  */
 
@@ -146,12 +146,12 @@ async function buildReportPdf(report) {
   const newPage = () => { doc.addPage(); pageDecor(); };
   const ensure = (h) => { if (y + h > usableBottom) { newPage(); return true; } return false; };
 
-  // Columns: Parameter | Result | Bio. Ref. Interval | Method (34 / 16 / 28 / 22 %)
+  // Columns: Parameter (method in small text below it) | Result | Bio. Ref. Interval (44 / 20 / 36 %)
   const tw = PAGE_W - 2 * SIDE;
-  const cols = [{ x: SIDE, w: tw * 0.34 }, { x: SIDE + tw * 0.34, w: tw * 0.16 }, { x: SIDE + tw * 0.5, w: tw * 0.28 }, { x: SIDE + tw * 0.78, w: tw * 0.22 }];
+  const cols = [{ x: SIDE, w: tw * 0.44 }, { x: SIDE + tw * 0.44, w: tw * 0.2 }, { x: SIDE + tw * 0.64, w: tw * 0.36 }];
   const tableHead = () => {
     doc.save().rect(SIDE, y, tw, 15).fill('#f8fafc').restore();
-    ['Parameter', 'Result', 'Bio. Ref. Interval', 'Method'].forEach((h, i) => doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(h, cols[i].x + 5, y + 4, { width: cols[i].w - 8 }));
+    ['Parameter', 'Result', 'Bio. Ref. Interval'].forEach((h, i) => doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(h, cols[i].x + 5, y + 4, { width: cols[i].w - 8 }));
     y += 16;
   };
   const testTitle = (name, contd) => {
@@ -180,13 +180,16 @@ async function buildReportPdf(report) {
       testTitle(t.testName, false);
       if (rows.length) tableHead();
       for (const p of rows) {
-        const cells = [p.parameterName, String(p.value), rangeWithUnit(p), p.method || '—'];
-        const h = Math.max(...cells.map((c, i) => textHeight(c, i === 1 && p.isAbnormal ? 'Helvetica-Bold' : 'Helvetica', i === 3 ? 8.5 : 9, cols[i].w - 8))) + 7;
+        const cells = [p.parameterName, String(p.value), rangeWithUnit(p)];
+        const method = p.method && String(p.method).trim();
+        const methodH = method ? textHeight(method, 'Helvetica', 7, cols[0].w - 8) + 1 : 0;
+        const h = Math.max(...cells.map((c, i) => textHeight(c, i === 1 && p.isAbnormal ? 'Helvetica-Bold' : 'Helvetica', 9, cols[i].w - 8) + (i === 0 ? methodH : 0))) + 7;
         if (ensure(h)) { testTitle(t.testName, true); tableHead(); }
         cells.forEach((c, i) => {
           const abnormal = i === 1 && p.isAbnormal;
-          doc.fillColor(abnormal ? '#b91c1c' : (i === 3 ? '#475569' : DARK)).font(abnormal ? 'Helvetica-Bold' : 'Helvetica').fontSize(i === 3 ? 8.5 : 9)
+          doc.fillColor(abnormal ? '#b91c1c' : DARK).font(abnormal ? 'Helvetica-Bold' : 'Helvetica').fontSize(9)
             .text(c, cols[i].x + 5, y + 3.5, { width: cols[i].w - 8 });
+          if (i === 0 && method) doc.fillColor('#64748b').font('Helvetica').fontSize(7).text(method, cols[0].x + 5, doc.y + 1, { width: cols[0].w - 8 });
         });
         y += h;
         doc.moveTo(SIDE, y).lineTo(PAGE_W - SIDE, y).lineWidth(0.5).strokeColor(LINE).stroke();
@@ -211,13 +214,13 @@ async function buildReportPdf(report) {
     // The group's signature, bottom right of its last page section.
     if (g.doctor) {
       const img = await signature(g.doctor.signatureUrl); // eslint-disable-line no-await-in-loop
-      const h = (img ? 40 : 0) + 34;
+      const h = (img ? 28 : 0) + 26;
       ensure(h + 10);
-      const x = PAGE_W - SIDE - 170;
+      const x = PAGE_W - SIDE - 200;
       y += 8;
-      if (img) { try { doc.image(img, x + 35, y, { fit: [100, 38], align: 'center' }); } catch { /* unreadable signature image */ } y += 40; }
-      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(11).text(g.doctor.name || '', x, y, { width: 170, align: 'center' });
-      if (g.doctor.designation) doc.fillColor('#475569').font('Helvetica').fontSize(9.5).text(g.doctor.designation, x, doc.y + 1, { width: 170, align: 'center' });
+      if (img) { try { doc.image(img, x + 65, y, { fit: [70, 26], align: 'center' }); } catch { /* unreadable signature image */ } y += 28; }
+      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(g.doctor.name || '', x, y, { width: 200, align: 'center' });
+      if (g.doctor.designation) doc.fillColor('#475569').font('Helvetica').fontSize(7.5).text(g.doctor.designation, x, doc.y + 1, { width: 200, align: 'center' });
       y = doc.y + 6;
     }
   }
