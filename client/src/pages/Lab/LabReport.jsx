@@ -134,14 +134,14 @@ function ParamTableHead() {
  */
 function SignatureBlock({ doctor }) {
   return (
-    <div style={{ paddingTop: 24, display: 'flex', justifyContent: 'flex-end' }}>
+    <div style={{ paddingTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
       <div style={{ textAlign: 'center' }}>
         {doctor.signatureUrl && (
-          <img src={doctor.signatureUrl} alt="Signature" style={{ height: 32, maxWidth: 120, objectFit: 'contain', display: 'block', margin: '0 auto 2px' }} />
+          <img src={doctor.signatureUrl} alt="Signature" style={{ height: 22, maxWidth: 80, objectFit: 'contain', display: 'block', margin: '0 auto 1px' }} />
         )}
-        <div style={{ minWidth: 140 }}>
-          <strong style={{ fontSize: 12 }}>{doctor.name}</strong>
-          {doctor.designation && <div style={{ fontSize: 10.5, color: '#475569', marginTop: 1 }}>{doctor.designation}</div>}
+        <div style={{ minWidth: 120 }}>
+          <strong style={{ fontSize: 10.5 }}>{doctor.name}</strong>
+          {doctor.designation && <div style={{ fontSize: 9, color: '#475569', marginTop: 0 }}>{doctor.designation}</div>}
         </div>
       </div>
     </div>

@@ -280,13 +280,13 @@ async function buildReportPdf(report) {
     // The group's signature, bottom right of its last page section.
     if (g.doctor) {
       const img = await signature(g.doctor.signatureUrl); // eslint-disable-line no-await-in-loop
-      const h = (img ? 28 : 0) + 26;
+      const h = (img ? 20 : 0) + 22;
       ensure(h + 10);
       const x = PAGE_W - SIDE - 200;
       y += 8;
-      if (img) { try { doc.image(img, x + 65, y, { fit: [70, 26], align: 'center' }); } catch { /* unreadable signature image */ } y += 28; }
-      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(g.doctor.name || '', x, y, { width: 200, align: 'center' });
-      if (g.doctor.designation) doc.fillColor('#475569').font('Helvetica').fontSize(7.5).text(g.doctor.designation, x, doc.y + 1, { width: 200, align: 'center' });
+      if (img) { try { doc.image(img, x + 75, y, { fit: [50, 18], align: 'center' }); } catch { /* unreadable signature image */ } y += 20; }
+      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(8).text(g.doctor.name || '', x, y, { width: 200, align: 'center' });
+      if (g.doctor.designation) doc.fillColor('#475569').font('Helvetica').fontSize(6.5).text(g.doctor.designation, x, doc.y + 0.5, { width: 200, align: 'center' });
       y = doc.y + 6;
     }
   }
