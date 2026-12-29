@@ -336,7 +336,7 @@ function UnitRun({ units }) {
     const rows = group.filter((g) => g.kind === 'row');
     const blocks = group.filter((g) => g.kind === 'block');
     out.push(
-      <div key={`g-${u.key}`} className="report-test-block">
+      <div key={`g-${u.key}`} className="report-test-block" style={u.zoom ? { zoom: u.zoom } : undefined}>
         <h4 className="report-test-title">{title ? title.title : `${u.contdTitle} (contd.)`}</h4>
         {rows.length > 0 && (
           <table className="report-param-table">
@@ -362,6 +362,17 @@ function paginate(units, h) {
   let page = null;
   const newPage = () => { page = { units: [], used: 0, titled: new Set(), tabled: new Set() }; pages.push(page); };
   newPage();
+  // The service group carries on from the previous page: repeat its name at
+  // the top, as on the group's first page.
+  const repeatGroupHead = (u) => {
+    if (!u.groupName || u.groupHead) return;
+    const { headKey } = u;
+    page.units.push({
+      key: `${headKey}-p${pages.length}`, kind: 'block', testIdx: null,
+      node: <div className="report-group-head"><div className="report-group-title">{u.groupName}</div></div>,
+    });
+    page.used += h.units[headKey] || 0;
+  };
 
   const costOf = (u, pg) => {
     let cost = h.units[u.key] || 0;
@@ -370,9 +381,32 @@ function paginate(units, h) {
     return cost;
   };
 
+  // Every test is kept whole on one page: moved to a new page rather than
+  // split, and - when taller than a page (e.g. a CBP with every method
+  // printed) - shrunk (CSS zoom) just enough to fit, down to MIN_FIT. Longer
+  // ones still split across pages. Planned once per test title.
+  const MIN_FIT = 0.6;
+  const plans = new Map();
+  units.forEach((u, i) => {
+    if (u.kind !== 'title') return;
+    let end = i + 1;
+    while (end < units.length && units[end].testIdx === u.testIdx) end += 1;
+    const pieces = units.slice(i, end);
+    const height = pieces.reduce((sum, x) => sum + (h.units[x.key] || 0), 0)
+      + (pieces.some((x) => x.kind === 'row') ? h.tableHead : 0);
+    let chain = 0; // signature / disclaimer that must stay with the test's end
+    for (let j = end; units[j]?.keepWithPrevious; j += 1) chain += h.units[units[j].key] || 0;
+    // The service group's name sits above it on its page either way.
+    const room = h.available - (u.groupName ? (h.units[u.headKey] || 0) : 0) - chain;
+    const scale = height <= room ? 1 : room / height;
+    if (scale >= MIN_FIT) plans.set(i, { end, height: height * scale, scale, chain });
+  });
+
   // Height of the start of a test (title + table head + first row/note), so a
   // heading is never stranded at a page foot without it.
   const testStartNeed = (i) => {
+    const plan = plans.get(i);
+    if (plan) return plan.height + plan.chain; // kept whole - all of it moves together
     const title = units[i];
     const first = units[i + 1];
     let need = h.units[title.key] || 0;
@@ -387,9 +421,23 @@ function paginate(units, h) {
     return need;
   };
 
-  units.forEach((u, i) => {
+  for (let i = 0; i < units.length; i += 1) {
+    const u = units[i];
     // A new service group always starts on a fresh page.
     if (u.pageBreakBefore && page.units.length > 0) newPage();
+    const plan = u.kind === 'title' ? plans.get(i) : null;
+    if (plan) {
+      if (page.units.length > 0 && page.used + plan.height + plan.chain > h.available) {
+        newPage();
+        repeatGroupHead(u);
+      }
+      units.slice(i, plan.end).forEach((x) => page.units.push(plan.scale < 1 ? { ...x, zoom: plan.scale } : x));
+      page.titled.add(u.testIdx);
+      page.tabled.add(u.testIdx);
+      page.used += plan.height;
+      i = plan.end - 1;
+      continue;
+    }
     let cost = costOf(u, page);
     // Keep a test's title with its table head and first row (or first note),
     // a group heading with its first test's start, and the trend heading with
@@ -407,16 +455,7 @@ function paginate(units, h) {
     for (let j = i + 1; units[j]?.keepWithPrevious; j += 1) need += h.units[units[j].key] || 0;
     if (page.units.length > 0 && page.used + need > h.available) {
       newPage();
-      // The service group carries on from the previous page: repeat its name
-      // at the top, as on the group's first page.
-      if (u.groupName && !u.groupHead) {
-        const { headKey } = u;
-        page.units.push({
-          key: `${headKey}-p${pages.length}`, kind: 'block', testIdx: null,
-          node: <div className="report-group-head"><div className="report-group-title">{u.groupName}</div></div>,
-        });
-        page.used += h.units[headKey] || 0;
-      }
+      repeatGroupHead(u);
       cost = costOf(u, page);
     }
     if (u.testIdx != null && u.kind !== 'title' && !page.titled.has(u.testIdx)) {
@@ -428,7 +467,7 @@ function paginate(units, h) {
     if (u.testIdx != null) page.titled.add(u.testIdx);
     if (u.kind === 'row') page.tabled.add(u.testIdx);
     page.used += cost;
-  });
+  }
   return pages.map((p) => p.units);
 }
 

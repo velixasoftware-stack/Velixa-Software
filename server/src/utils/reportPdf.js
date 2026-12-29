@@ -95,6 +95,7 @@ async function buildReportPdf(report) {
   };
 
   let y = 0;
+  let bodyTop = 0; // where a page's report body starts, under the patient box
   const pageDecor = () => {
     if (letterhead && fullPage) doc.image(letterhead, 0, 0, { width: PAGE_W, height: PAGE_H });
     else if (letterhead) doc.image(letterhead, SIDE, 4 * MM, { width: PAGE_W - 2 * SIDE, height: stripH });
@@ -142,24 +143,104 @@ async function buildReportPdf(report) {
       });
     });
     y += boxH + 8;
+    bodyTop = y;
   };
   const newPage = () => { doc.addPage(); pageDecor(); };
   const ensure = (h) => { if (y + h > usableBottom) { newPage(); return true; } return false; };
 
   // Columns: Parameter (method in small text below it) | Result | Bio. Ref. Interval (44 / 20 / 36 %)
+  // W is the table width in drawing units: the page width, or wider while a
+  // test is drawn shrunk (doc.scale) so it still spans the page once scaled.
   const tw = PAGE_W - 2 * SIDE;
-  const cols = [{ x: SIDE, w: tw * 0.44 }, { x: SIDE + tw * 0.44, w: tw * 0.2 }, { x: SIDE + tw * 0.64, w: tw * 0.36 }];
+  let W = tw;
+  let noBreak = false; // a shrunk test is known to fit - never break inside it
+  const colsFor = (w) => [{ x: SIDE, w: w * 0.44 }, { x: SIDE + w * 0.44, w: w * 0.2 }, { x: SIDE + w * 0.64, w: w * 0.36 }];
   const tableHead = () => {
-    doc.save().rect(SIDE, y, tw, 15).fill('#f8fafc').restore();
-    ['Parameter', 'Result', 'Bio. Ref. Interval'].forEach((h, i) => doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(h, cols[i].x + 5, y + 4, { width: cols[i].w - 8 }));
-    y += 16;
+    const cols = colsFor(W);
+    doc.save().rect(SIDE, y, W, 14).fill('#f8fafc').restore();
+    ['Parameter', 'Result', 'Bio. Ref. Interval'].forEach((h, i) => doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(h, cols[i].x + 5, y + 3.5, { width: cols[i].w - 8 }));
+    y += 15;
   };
   const testTitle = (name, contd) => {
-    doc.save().roundedRect(SIDE, y, tw, 18, 3).fill('#f1f5f9').restore();
-    doc.fillColor(DARK).font('Helvetica-Bold').fontSize(10).text(contd ? `${name} (contd.)` : name, SIDE + 7, y + 5, { width: tw - 14 });
-    y += 21;
+    doc.save().roundedRect(SIDE, y, W, 17, 3).fill('#f1f5f9').restore();
+    doc.fillColor(DARK).font('Helvetica-Bold').fontSize(10).text(contd ? `${name} (contd.)` : name, SIDE + 7, y + 4.5, { width: W - 14 });
+    y += 20;
   };
   const textHeight = (text, font, size, width) => { doc.font(font).fontSize(size); return doc.heightOfString(String(text || ''), { width }); };
+  const ensureRoom = (h) => (noBreak ? false : ensure(h));
+
+  // One result row's height at table width w.
+  const rowHeight = (p, w) => {
+    const cols = colsFor(w);
+    const cells = [p.parameterName, String(p.value), rangeWithUnit(p)];
+    const method = p.method && String(p.method).trim();
+    const methodH = method ? textHeight(method, 'Helvetica', 7, cols[0].w - 8) + 0.5 : 0;
+    return Math.max(...cells.map((c, i) => textHeight(c, i === 1 && p.isAbnormal ? 'Helvetica-Bold' : 'Helvetica', 9, cols[i].w - 8) + (i === 0 ? methodH : 0))) + 5;
+  };
+  const blockHeight = (label, body, w) => textHeight(label, 'Helvetica-Bold', 9, w) + 1 + textHeight(body, 'Helvetica', 9, w) + 8;
+  // A whole test's height at table width w (title, table, notes, sample type, remarks).
+  const testHeight = (t, w) => {
+    const rows = (t.parameters || []).filter((p) => !p.isInterpretation && hasValue(p));
+    const notes = (t.parameters || []).filter((p) => p.isInterpretation && hasValue(p));
+    let h = 20 + (rows.length ? 15 : 0);
+    rows.forEach((p) => { h += rowHeight(p, w); });
+    notes.forEach((p) => { h += blockHeight(p.parameterName, p.value, w); });
+    if (t.sampleType && String(t.sampleType).trim()) h += textHeight(`Sample Type: ${t.sampleType}`, 'Helvetica-Bold', 9, w) + 6;
+    if (t.interpretation) h += blockHeight('Interpretation', t.interpretation, w);
+    if (t.remarks && String(t.remarks).trim()) h += blockHeight('Remarks', t.remarks, w);
+    return h + 8;
+  };
+  // A test is kept whole on one page: moved to a new page rather than split,
+  // and - when taller than a page (e.g. a CBP with every method printed) -
+  // shrunk just enough to fit, down to MIN_FIT. Longer ones split as before.
+  const MIN_FIT = 0.6;
+  const fitScale = (t, room) => {
+    if (testHeight(t, tw) <= room) return 1;
+    for (let s = 0.97; s >= MIN_FIT - 1e-9; s -= 0.03) {
+      if (testHeight(t, tw / s) * s <= room) return s;
+    }
+    return null;
+  };
+
+  const drawTest = (t) => {
+    const rows = (t.parameters || []).filter((p) => !p.isInterpretation && hasValue(p));
+    const notes = (t.parameters || []).filter((p) => p.isInterpretation && hasValue(p));
+    const cols = colsFor(W);
+    // Title + head + first row stay together.
+    ensureRoom(20 + 15 + 18);
+    testTitle(t.testName, false);
+    if (rows.length) tableHead();
+    for (const p of rows) {
+      const cells = [p.parameterName, String(p.value), rangeWithUnit(p)];
+      const method = p.method && String(p.method).trim();
+      const h = rowHeight(p, W);
+      if (ensureRoom(h)) { testTitle(t.testName, true); tableHead(); }
+      cells.forEach((c, i) => {
+        const abnormal = i === 1 && p.isAbnormal;
+        doc.fillColor(abnormal ? '#b91c1c' : DARK).font(abnormal ? 'Helvetica-Bold' : 'Helvetica').fontSize(9)
+          .text(c, cols[i].x + 5, y + 2.5, { width: cols[i].w - 8 });
+        if (i === 0 && method) doc.fillColor('#64748b').font('Helvetica').fontSize(7).text(method, cols[0].x + 5, doc.y + 0.5, { width: cols[0].w - 8 });
+      });
+      y += h;
+      doc.moveTo(SIDE, y).lineTo(SIDE + W, y).lineWidth(0.5).strokeColor(LINE).stroke();
+    }
+    const block = (label, body, color = DARK) => {
+      const h = blockHeight(label, body, W);
+      if (ensureRoom(h)) testTitle(t.testName, true);
+      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(label, SIDE, y + 4, { width: W });
+      doc.fillColor(color).font('Helvetica').fontSize(9).text(String(body), SIDE, doc.y + 1, { width: W });
+      y = doc.y + 4;
+    };
+    notes.forEach((p) => block(p.parameterName, p.value));
+    if (t.sampleType && String(t.sampleType).trim()) {
+      ensureRoom(14);
+      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(`Sample Type: ${t.sampleType}`, SIDE, y + 4, { width: W });
+      y = doc.y + 2;
+    }
+    if (t.interpretation) block('Interpretation', t.interpretation, '#475569');
+    if (t.remarks && String(t.remarks).trim()) block('Remarks', t.remarks);
+    y += 8;
+  };
 
   pageDecor();
   for (let gi = 0; gi < groups.length; gi += 1) {
@@ -172,45 +253,30 @@ async function buildReportPdf(report) {
       doc.moveTo(SIDE, y).lineTo(PAGE_W - SIDE, y).lineWidth(1.4).strokeColor('#1e3a8a').stroke();
       y += 8;
     }
-    for (const t of g.tests) {
-      const rows = (t.parameters || []).filter((p) => !p.isInterpretation && hasValue(p));
-      const notes = (t.parameters || []).filter((p) => p.isInterpretation && hasValue(p));
-      // Title + head + first row stay together.
-      ensure(21 + 16 + 18);
-      testTitle(t.testName, false);
-      if (rows.length) tableHead();
-      for (const p of rows) {
-        const cells = [p.parameterName, String(p.value), rangeWithUnit(p)];
-        const method = p.method && String(p.method).trim();
-        const methodH = method ? textHeight(method, 'Helvetica', 7, cols[0].w - 8) + 1 : 0;
-        const h = Math.max(...cells.map((c, i) => textHeight(c, i === 1 && p.isAbnormal ? 'Helvetica-Bold' : 'Helvetica', 9, cols[i].w - 8) + (i === 0 ? methodH : 0))) + 7;
-        if (ensure(h)) { testTitle(t.testName, true); tableHead(); }
-        cells.forEach((c, i) => {
-          const abnormal = i === 1 && p.isAbnormal;
-          doc.fillColor(abnormal ? '#b91c1c' : DARK).font(abnormal ? 'Helvetica-Bold' : 'Helvetica').fontSize(9)
-            .text(c, cols[i].x + 5, y + 3.5, { width: cols[i].w - 8 });
-          if (i === 0 && method) doc.fillColor('#64748b').font('Helvetica').fontSize(7).text(method, cols[0].x + 5, doc.y + 1, { width: cols[0].w - 8 });
-        });
-        y += h;
-        doc.moveTo(SIDE, y).lineTo(PAGE_W - SIDE, y).lineWidth(0.5).strokeColor(LINE).stroke();
-      }
-      const block = (label, body, color = DARK) => {
-        const h = textHeight(body, 'Helvetica', 9, tw) + 16;
-        if (ensure(h)) testTitle(t.testName, true);
-        doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(label, SIDE, y + 4, { width: tw });
-        doc.fillColor(color).font('Helvetica').fontSize(9).text(String(body), SIDE, doc.y + 1, { width: tw });
-        y = doc.y + 4;
-      };
-      notes.forEach((p) => block(p.parameterName, p.value));
-      if (t.sampleType && String(t.sampleType).trim()) {
-        ensure(14);
-        doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(`Sample Type: ${t.sampleType}`, SIDE, y + 4, { width: tw });
-        y = doc.y + 2;
-      }
-      if (t.interpretation) block('Interpretation', t.interpretation, '#475569');
-      if (t.remarks && String(t.remarks).trim()) block('Remarks', t.remarks);
-      y += 8;
-    }
+    g.tests.forEach((t, ti) => {
+      // Room on a fresh page - for a group's first test, the page it starts (under the group name).
+      const s = fitScale(t, (ti === 0 ? usableBottom - y : usableBottom - bodyTop) - 4);
+      if (s == null) { drawTest(t); return; } // too long even shrunk - splits across pages
+      const h = testHeight(t, tw / s) * s;
+      if (y + h > usableBottom) newPage();
+      if (s === 1) { drawTest(t); return; }
+      // Shrunk: drawn s times smaller about its top-left corner, at a width
+      // that comes out as the full table width once scaled.
+      const y0 = y;
+      doc.save();
+      doc.translate(SIDE * (1 - s), y0 * (1 - s)).scale(s);
+      W = tw / s;
+      noBreak = true;
+      // Its drawing units run past the page foot before scaling - stop PDFKit's own page break.
+      const { bottom } = doc.page.margins;
+      doc.page.margins.bottom = -100000;
+      drawTest(t);
+      doc.page.margins.bottom = bottom;
+      noBreak = false;
+      W = tw;
+      doc.restore();
+      y = y0 + (y - y0) * s;
+    });
     // The group's signature, bottom right of its last page section.
     if (g.doctor) {
       const img = await signature(g.doctor.signatureUrl); // eslint-disable-line no-await-in-loop
