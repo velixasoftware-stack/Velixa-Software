@@ -705,6 +705,8 @@ async function buildBillReport(bill) {
     doctor,
     // Patient / order details box: this client's fields, sequence and columns (Chief Admin).
     headerFields: resolveReportFields(bill.Client?.reportHeaderFields),
+    // Print the QR code on the report only when Chief Admin enabled it for this client.
+    showQr: !!bill.Client?.reportQrEnabled,
     bill: {
       id: bill.id, billNo: bill.billNo, createdAt: bill.createdAt, walkInDate: bill.walkInDate,
       referredDoctor: bill.ReferralDoctor?.name || null,

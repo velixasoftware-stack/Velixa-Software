@@ -329,6 +329,7 @@ export default function ClientDetail() {
       qrPaymentRequired: clientRes.data.qrPaymentRequired,
       requireBarcodeReceive: !!clientRes.data.requireBarcodeReceive,
       allowOutsourceReports: !!clientRes.data.allowOutsourceReports,
+      reportQrEnabled: !!clientRes.data.reportQrEnabled,
       allowExpenses: !!clientRes.data.allowExpenses,
       billPrintFormat: clientRes.data.billPrintFormat || 'A4',
       autoPrintThermal: clientRes.data.autoPrintThermal !== false,
@@ -710,6 +711,16 @@ export default function ClientDetail() {
             >
               <option value="yes">Required — client self-pays via QR</option>
               <option value="no">Not required — I'll record payments manually</option>
+            </select>
+          </label>
+          <label><span>Patient Report QR Code</span>
+            <select
+              value={form.reportQrEnabled ? 'yes' : 'no'}
+              onChange={(e) => setForm((f) => ({ ...f, reportQrEnabled: e.target.value === 'yes' }))}
+              title="Enabled: a QR code prints on this client's patient reports - scanning it opens the report online"
+            >
+              <option value="no">Disabled - no QR on reports</option>
+              <option value="yes">Enabled - QR on reports</option>
             </select>
           </label>
           <label><span>Outside Lab Reports</span>

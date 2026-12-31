@@ -179,6 +179,8 @@ async function start() {
     "ALTER TABLE client ADD COLUMN IF NOT EXISTS \"billPrintFormat\" VARCHAR(16) NOT NULL DEFAULT 'A4'",
     // Auto thermal print after Generate Bill - see Client.autoPrintThermal.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "autoPrintThermal" BOOLEAN NOT NULL DEFAULT TRUE',
+    // QR code on patient reports - see Client.reportQrEnabled.
+    'ALTER TABLE client ADD COLUMN IF NOT EXISTS "reportQrEnabled" BOOLEAN NOT NULL DEFAULT false',
     // Lab automation settings + result entry helpers - see Client / ParameterMaster.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "autoCollectSample" BOOLEAN NOT NULL DEFAULT false',
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "diffCountCheck" BOOLEAN NOT NULL DEFAULT false',

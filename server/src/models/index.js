@@ -167,6 +167,9 @@ const Client = sequelize.define('Client', {
   billPrintFormat: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'A4' },
   // Thermal clients: print the thermal receipt by itself right after Generate Bill.
   autoPrintThermal: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  // QR code on this client's printed patient reports (Chief Admin switches it
+  // on per client). Off hides only the QR; WhatsApp/email report links still work.
+  reportQrEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   // Lab automation, each switched on per client by Chief Admin:
   // autoCollectSample - tests are Collected at registration (no Collect step).
   // diffCountCheck - differential count % must total 100 before saving.

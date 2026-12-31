@@ -531,9 +531,10 @@ export default function LabReport({ publicToken } = {}) {
       .catch(() => setTrend(null));
   }, [billId, publicToken]);
 
-  // QR code (printed bottom-left on every page) opening this report's public
-  // link - patient details and results, no login needed.
-  const reportLink = report?.reportToken ? `${window.location.origin}/r/${report.reportToken}` : '';
+  // QR code (in the patient details box on every page) opening this report's
+  // public link - patient details and results, no login needed. Only for
+  // clients Chief Admin enabled it for (Client.reportQrEnabled).
+  const reportLink = report?.showQr && report.reportToken ? `${window.location.origin}/r/${report.reportToken}` : '';
   useEffect(() => {
     if (!reportLink) return undefined;
     let alive = true;

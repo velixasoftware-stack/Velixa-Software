@@ -23,6 +23,7 @@ const LAB_SETTINGS = {
   abnormalFlags: 'Automatic abnormal flags',
   defaultResults: 'Default text results from master',
   requireVerification: 'Mandatory result verification',
+  reportQrEnabled: 'Patient report QR code',
 };
 const { SALES_ROLES } = require('../utils/roles');
 const { activeLocations, resolveLoginLocation, locationInfo } = require('../utils/location');
