@@ -28,6 +28,12 @@ const { applyClientRanges } = require('../utils/clientRanges');
 const { hiddenKey, hiddenParameterKeys } = require('../utils/hiddenParameters');
 const { evaluateFormula, ageInYears, differentialTotal } = require('../utils/formula');
 
+// A test sent to an outside lab (Orders > Send Out): not collected, resulted or
+// printed here - that lab's uploaded report is its report.
+const isSentOut = (item) => !!(item?.outsourceLabId || item?.outsourceReportId);
+const IN_HOUSE = { outsourceLabId: null, outsourceReportId: null };
+const SENT_OUT_MESSAGE = 'This test was sent to an outside lab - upload its report from Orders > Send Out';
+
 // A client doing result entry sees every universal parameter plus whatever
 // parameters it added for itself for that test - never another client's own.
 // Also includes parameters *assigned* to the test from elsewhere (see
@@ -141,10 +147,10 @@ async function listSamples(req, res) {
   const withRanges = await Promise.all(jsons.map((j) => withResolvedRanges(j, hidden, { rangesAttached: true, rangeOpts })));
   // canRevoke: released and still inside the revoke window - the lab screen
   // offers Revoke only for these (the server re-checks on revoke anyway).
-  for (const s of withRanges) s.canRevoke = !revokeBlockReason(s) && !s.BillItem?.Bill?.outsourceLabId;
-  // An order sent to another lab needs no collection or result entry here:
-  // its tests appear only once its report is uploaded (as released).
-  return res.json(withRanges.filter((s) => !s.BillItem?.Bill?.outsourceLabId || ['RELEASED', 'CANCELLED'].includes(s.status)));
+  for (const s of withRanges) s.canRevoke = !revokeBlockReason(s);
+  // A test sent to another lab needs no collection or result entry here: it
+  // appears only once its report is uploaded (as released).
+  return res.json(withRanges.filter((s) => !isSentOut(s.BillItem) || ['RELEASED', 'CANCELLED'].includes(s.status)));
 }
 
 // GET /api/lab/samples/:id
@@ -331,6 +337,7 @@ async function enterResults(req, res) {
     include: [Report, { model: BillItem, include: [{ model: Bill, include: [Patient] }] }],
   });
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
+  if (isSentOut(sample.BillItem)) return res.status(400).json({ message: SENT_OUT_MESSAGE });
   // A client using the Barcode Received step enters results only once the
   // sample was received at the lab; otherwise straight after collection.
   const { requireBarcodeReceive } = await Client.findByPk(clientId, { attributes: ['requireBarcodeReceive'] }) || {};
@@ -518,7 +525,7 @@ async function revokeReport(req, res) {
   const { reason } = req.body;
   if (!reason?.trim()) return res.status(400).json({ message: 'A reason is required to revoke a released report' });
 
-  const sample = await Sample.findOne({ where: { id: req.params.id, clientId }, include: [Report] });
+  const sample = await Sample.findOne({ where: { id: req.params.id, clientId }, include: [Report, BillItem] });
   if (!sample) return res.status(404).json({ message: 'Sample not found' });
   const blocked = revokeBlockReason(sample);
   if (blocked) return res.status(400).json({ message: blocked });
@@ -534,6 +541,7 @@ const REVOKE_WINDOW_DAYS = 5;
 
 function revokeBlockReason(sample, testName = 'This test') {
   if (sample.status !== 'RELEASED') return `${testName}: only a released report can be revoked`;
+  if (isSentOut(sample.BillItem)) return `${testName}: reported by an outside lab - replace its report from Orders > Send Out`;
   const releasedAt = sample.Report?.releasedAt;
   if (releasedAt && Date.now() - new Date(releasedAt).getTime() > REVOKE_WINDOW_DAYS * 24 * 60 * 60 * 1000) {
     return `${testName}: can only be revoked within ${REVOKE_WINDOW_DAYS} days of release`;
@@ -579,13 +587,14 @@ async function getBillReport(req, res) {
   const { clientId } = req.user;
   const bill = await Bill.findOne({ where: { id: req.params.billId, clientId }, include: [Patient, Client, ReferralDoctor, Payor] });
   if (!bill) return res.status(404).json({ message: 'Bill not found' });
-  // Sent to another lab: the report screen prints that lab's uploaded report instead.
-  if (bill.outsourceReportPath) return res.json({ outsource: await outsourceInfo(bill) });
-  const report = await buildBillReport(bill);
+  // Tests sent to outside labs print as those labs' uploaded reports - on
+  // their own when nothing was tested here, else beside the in-house report.
+  const [report, outsource] = await Promise.all([buildBillReport(bill), outsourceInfo(bill)]);
+  if (!report && outsource?.reports.length) return res.json({ outsource });
   if (!report) return res.status(404).json({ message: 'No released reports for this bill yet' });
   // The QR code printed on the report links to /r/<reportToken>.
   if (!bill.reportToken) await bill.update({ reportToken: crypto.randomBytes(16).toString('hex') });
-  return res.json({ ...report, reportToken: bill.reportToken });
+  return res.json({ ...report, reportToken: bill.reportToken, outsourced: outsource });
 }
 
 // GET /api/public/reports/:token - no login: what the QR code on a printed
@@ -619,13 +628,12 @@ async function getPublicReportPdf(req, res) {
 /** The released report for one bill (null when nothing is released yet). */
 async function buildBillReport(bill) {
   const { clientId } = bill;
-  // An outsourced order's report is the uploaded file (outsource.controller.js),
-  // not built from results - so no QR page or WhatsApp/email copy from here.
-  if (bill.outsourceReportPath) return null;
+  // A sent-out test's report is the uploaded file (outsource.controller.js),
+  // not built from results - so it isn't on this report, QR page or WhatsApp/email copy.
   const samples = await Sample.findAll({
     where: { clientId },
     include: [
-      { model: BillItem, where: { billId: bill.id }, include: [TestMaster] },
+      { model: BillItem, where: { billId: bill.id, ...IN_HOUSE }, include: [TestMaster] },
       { model: Report, include: [{ model: ClientUser, as: 'ReleasedByUser', attributes: ['name', 'username', 'designation', 'signaturePath', 'signatureName'] }] },
       { model: Result, include: [ParameterMaster] },
     ],
@@ -772,7 +780,7 @@ async function shareReport(req, res) {
   const samples = await Sample.findAll({
     where: { clientId, status: 'RELEASED' },
     include: [
-      { model: BillItem, where: { billId: bill.id }, include: [TestMaster] },
+      { model: BillItem, where: { billId: bill.id, ...IN_HOUSE }, include: [TestMaster] },
       Report,
       { model: Result, include: [ParameterMaster] },
     ],
@@ -1062,7 +1070,7 @@ async function getBillTrendReport(req, res) {
   const samples = await Sample.findAll({
     where: { clientId, status: 'RELEASED' },
     include: [
-      { model: BillItem, where: { billId: bill.id }, include: [TestMaster] },
+      { model: BillItem, where: { billId: bill.id, ...IN_HOUSE }, include: [TestMaster] },
       Report,
       { model: Result, include: [ParameterMaster] },
     ],

@@ -2,7 +2,7 @@ const { Op } = require('sequelize');
 const {
   sequelize, Bill, BillItem, Refund, BillDiscount, DuePayment, ClientTestPrice, TestMaster, Sample, Report, Patient,
   ReferralDoctor, Client, Payor, PayorTestPrice, ClientTestShortName, Package, PayorInvoice, PayorInvoiceItem, ClientLocation,
-  OutsourceLab,
+  OutsourceLab, OutsourceReport,
 } = require('../models');
 const { locationWhere, sessionLocationId, applyLocationPrices } = require('../utils/location');
 const { findOrCreatePatient } = require('./patient.controller');
@@ -13,7 +13,7 @@ const { nextBarcodes } = require('../utils/barcode');
 const { fastingPostLunchConflict } = require('../utils/testType');
 const { isBillableForClient } = require('../utils/testStatus');
 const { itemCharges, cancellationSplit, withCharges, round2 } = require('../utils/billCharges');
-const { outsourceStatus } = require('./outsource.controller');
+const { outsourceByBill } = require('./outsource.controller');
 const { getCurrentActor } = require('../utils/auditContext');
 const { loadLabSettings, effectiveLabSettings } = require('../utils/labSettings');
 
@@ -785,12 +785,14 @@ async function listBills(req, res) {
   const { clientId } = req.user;
   const bills = await Bill.findAll({
     where: { clientId, ...locationWhere(req) },
-    include: [...billIncludes, { model: ClientLocation, attributes: ['name'] }, { model: OutsourceLab, attributes: ['name'] }],
+    include: [...billIncludes, { model: ClientLocation, attributes: ['name'] }],
     order: [['createdAt', 'DESC']],
     limit: 200,
   });
 
+  const sentOut = await outsourceByBill(clientId, bills);
   const data = bills.map((bill) => {
+    const outsource = sentOut.get(bill.id);
     // Per-test amount after the bill discount and its exact cancellation
     // refund (utils/billCharges.js) - what the Orders Cancel/Refund uses.
     const charged = withCharges(bill);
@@ -807,12 +809,9 @@ async function listBills(req, res) {
     paymentMode: b.paymentMode,
     createdAt: b.createdAt,
     location: b.ClientLocation?.name || null,
-    outsource: b.outsourceLabId ? {
-      labId: b.outsourceLabId,
-      labName: b.OutsourceLab?.name || null,
-      status: outsourceStatus(b),
-      uploadedAt: b.outsourceUploadedAt,
-      printedAt: b.outsourcePrintedAt,
+    // Tests sent to outside labs (each test's own is tests[].outsource).
+    outsource: outsource ? {
+      labName: outsource.labName, status: outsource.status, count: outsource.count, reports: outsource.reports,
     } : null,
     patient: b.Patient ? { id: b.Patient.id, umr: b.Patient.umr, title: b.Patient.title, name: b.Patient.name, mobile: b.Patient.mobile } : null,
     referredDoctor: b.ReferralDoctor?.name || null,
@@ -833,6 +832,7 @@ async function listBills(req, res) {
       charge: byId.get(item.id)?.charge,
       maxRefund: byId.get(item.id)?.maxRefund,
       fromDue: byId.get(item.id)?.fromDue,
+      outsource: outsource?.byItem.get(item.id) || null,
     })),
     };
   });
@@ -1023,7 +1023,8 @@ async function getBillAudit(req, res) {
     where: { id: req.params.id, clientId },
     include: [
       Patient, Refund, BillDiscount, DuePayment,
-      { model: BillItem, include: [{ model: TestMaster, attributes: ['testName'] }, { model: Sample, include: [Report] }] },
+      { model: BillItem, include: [{ model: TestMaster, attributes: ['testName'] }, { model: OutsourceLab, attributes: ['name'] }, { model: Sample, include: [Report] }] },
+      { model: OutsourceReport, include: [{ model: OutsourceLab, attributes: ['name'] }] },
     ],
   });
   if (!bill) return res.status(404).json({ message: 'Order not found' });
@@ -1043,6 +1044,7 @@ async function getBillAudit(req, res) {
     // Added after billing (Edit Order) - more than a minute after the order itself.
     if (new Date(item.createdAt) - new Date(bill.createdAt) > 60 * 1000) add(item.createdAt, 'Test added', item.createdBy, `${money(item.price)}`, test);
     if (item.status === 'CANCELLED') add(item.updatedAt, 'Test cancelled', item.updatedBy, '', test);
+    add(item.outsourceSentAt, 'Sent to outside lab', item.outsourceSentBy, item.OutsourceLab?.name || '', test);
     const s = item.Sample;
     if (!s) continue;
     add(s.collectedAt, 'Sample collected', s.collectedBy, `Barcode ${s.barcode}`, test);
@@ -1054,6 +1056,12 @@ async function getBillAudit(req, res) {
       add(r.releasedAt, 'Released (doctor authenticated)', r.releasedBy, '', test);
       add(r.revokedAt, 'Report revoked', r.revokedBy, r.revokedReason ? `Reason: ${r.revokedReason}` : '', test);
     }
+  }
+  for (const r of bill.OutsourceReports || []) {
+    const covers = bill.BillItems.filter((i) => i.outsourceReportId === r.id).map((i) => itemName.get(i.id)).join(', ');
+    const detail = [r.OutsourceLab?.name, covers].filter(Boolean).join(' · ');
+    add(r.uploadedAt, 'Outside lab report uploaded', r.uploadedBy, detail);
+    add(r.printedAt, 'Outside lab report printed', r.printedBy, detail);
   }
   for (const r of bill.Refunds || []) add(r.createdAt, 'Refund', r.createdBy, `${money(r.amount)}${r.mode ? ` · ${r.mode}` : ''}${r.reason ? ` · ${r.reason}` : ''}`, r.billItemId ? itemName.get(r.billItemId) : null);
   for (const d of bill.DuePayments || []) add(d.createdAt, 'Due payment collected', d.createdBy, `${money(d.amount)}${d.mode ? ` · ${d.mode}` : ''}${d.reference ? ` · ref ${d.reference}` : ''}`);

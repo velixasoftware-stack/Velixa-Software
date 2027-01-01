@@ -918,6 +918,8 @@ const Bill = sequelize.define('Bill', {
   visitAddress: { type: DataTypes.STRING },
   transactionNumber: { type: DataTypes.STRING },
   remarks: { type: DataTypes.STRING },
+  // OLD whole-order send-out, kept only as history: copied once to the order's
+  // tests and OutsourceReport (see index.js) - nothing reads these now.
   // Sent out (outsourceLabId set) -> report uploaded (outsourceReportPath) ->
   // completed (outsourcePrintedAt: printed on the lab's letterhead).
   outsourceReportPath: { type: DataTypes.STRING },
@@ -927,6 +929,18 @@ const Bill = sequelize.define('Bill', {
   outsourcePrintedBy: { type: DataTypes.STRING },
   ...AUDIT_FIELDS,
 }, { tableName: 'bill' });
+
+// A report file an outside lab sent back for some of an order's tests
+// (BillItem.outsourceReportId). uploaded -> printed on that lab's letterhead.
+const OutsourceReport = sequelize.define('OutsourceReport', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  path: { type: DataTypes.STRING, allowNull: false },
+  uploadedAt: { type: DataTypes.DATE },
+  uploadedBy: { type: DataTypes.STRING },
+  printedAt: { type: DataTypes.DATE },
+  printedBy: { type: DataTypes.STRING },
+  ...AUDIT_FIELDS,
+}, { tableName: 'outsource_report', indexes: [{ fields: ['billId'] }] });
 
 const BillItem = sequelize.define('BillItem', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
@@ -938,6 +952,10 @@ const BillItem = sequelize.define('BillItem', {
   // A single test within a bill can be cancelled independently of the rest
   // of the bill ("test-wise" cancellation) - see Refund below for the money.
   status: { type: DataTypes.ENUM('ACTIVE', 'CANCELLED'), allowNull: false, defaultValue: 'ACTIVE' },
+  // Sent to an outside lab (outsourceLabId) instead of being tested here; its
+  // uploaded report is outsourceReportId. Both null = tested in-house.
+  outsourceSentAt: { type: DataTypes.DATE },
+  outsourceSentBy: { type: DataTypes.STRING },
   ...AUDIT_FIELDS,
 }, { tableName: 'bill_item' });
 
@@ -1127,6 +1145,16 @@ Client.hasMany(OutsourceLab, { foreignKey: 'clientId' });
 OutsourceLab.belongsTo(Client, { foreignKey: 'clientId' });
 OutsourceLab.hasMany(Bill, { foreignKey: 'outsourceLabId' });
 Bill.belongsTo(OutsourceLab, { foreignKey: 'outsourceLabId' });
+OutsourceLab.hasMany(BillItem, { foreignKey: 'outsourceLabId' });
+BillItem.belongsTo(OutsourceLab, { foreignKey: 'outsourceLabId' });
+Client.hasMany(OutsourceReport, { foreignKey: 'clientId', onDelete: 'CASCADE' });
+OutsourceReport.belongsTo(Client, { foreignKey: 'clientId' });
+Bill.hasMany(OutsourceReport, { foreignKey: 'billId', onDelete: 'CASCADE' });
+OutsourceReport.belongsTo(Bill, { foreignKey: 'billId' });
+OutsourceLab.hasMany(OutsourceReport, { foreignKey: 'outsourceLabId' });
+OutsourceReport.belongsTo(OutsourceLab, { foreignKey: 'outsourceLabId' });
+OutsourceReport.hasMany(BillItem, { foreignKey: 'outsourceReportId' });
+BillItem.belongsTo(OutsourceReport, { foreignKey: 'outsourceReportId' });
 
 Client.hasMany(ClientTestPrice, { foreignKey: 'clientId', onDelete: 'CASCADE' });
 ClientTestPrice.belongsTo(Client, { foreignKey: 'clientId' });
@@ -1381,6 +1409,7 @@ module.exports = {
   ClientLocation,
   ClientLocationTestPrice,
   OutsourceLab,
+  OutsourceReport,
   Expense,
   TestGroup,
   StoredFile,

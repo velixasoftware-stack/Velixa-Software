@@ -1,26 +1,23 @@
+const crypto = require('crypto');
 const { Op } = require('sequelize');
 const {
-  sequelize, Bill, BillItem, Client, OutsourceLab, Patient, Sample, Report,
+  sequelize, Bill, BillItem, Client, OutsourceLab, OutsourceReport, Patient, Sample, Report, TestMaster,
 } = require('../models');
 const { saveUpload } = require('../utils/fileStore');
 const { getCurrentActor } = require('../utils/auditContext');
 const { locationWhere } = require('../utils/location');
 const { buildOutsourcePdf, loadStoredFile, fileKind } = require('../utils/outsourcePdf');
 
-// Outsourced reports: an order whose samples go to another lab skips
-// collection and result entry here. The front desk picks the lab, uploads the
-// report that lab sends back, and prints it on the chosen lab's letterhead.
+// Outsourced reports: tests whose samples go to another lab skip collection
+// and result entry here. The front desk ticks the tests and picks the lab,
+// uploads the report that lab sends back for the tests it covers, and prints
+// it on that lab's letterhead. The order's other tests carry on in-house.
 // Chief Admin turns this on per client (Client.allowOutsourceReports).
 
 const MAX_REPORT_BYTES = 10 * 1024 * 1024;
 
-/** SENT -> REPORT_UPLOADED -> COMPLETED (printed); null when not sent out. */
-function outsourceStatus(bill) {
-  if (!bill.outsourceLabId) return null;
-  if (bill.outsourcePrintedAt) return 'COMPLETED';
-  if (bill.outsourceReportPath) return 'REPORT_UPLOADED';
-  return 'SENT';
-}
+/** An uploaded report: REPORT_UPLOADED -> COMPLETED (printed). A sent test without one is SENT. */
+const reportStatus = (row) => (row.printedAt ? 'COMPLETED' : 'REPORT_UPLOADED');
 
 /** The client, or a 403 when Chief Admin hasn't turned this on for it. */
 async function enabledClient(req, res) {
@@ -121,91 +118,194 @@ function findBill(req) {
   return Bill.findOne({ where: { id: req.params.billId, clientId: req.user.clientId, ...locationWhere(req) } });
 }
 
-// PUT /api/billing/bills/:billId/outsource  { outsourceLabId } - null/'' takes it back in-house.
+/** The order's tests that are not cancelled, with their sample and test name. */
+function activeItems(billId, transaction) {
+  return BillItem.findAll({
+    where: { billId, status: 'ACTIVE' },
+    include: [{ model: TestMaster, attributes: ['testName'] }, { model: Sample, include: [Report] }],
+    order: [['id', 'ASC']],
+    transaction,
+  });
+}
+
+/** itemIds from JSON, or from a form field ("[1,2]" or "1,2"). undefined when not sent at all. */
+function parseItemIds(raw) {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  let list = raw;
+  if (!Array.isArray(list)) {
+    try { list = JSON.parse(raw); } catch { list = String(raw).split(','); }
+  }
+  return [...new Set((Array.isArray(list) ? list : [list]).map(Number).filter(Boolean))];
+}
+
+const nameOf = (item) => item.TestMaster?.testName || 'Test';
+
+// PUT /api/billing/bills/:billId/outsource  { itemIds: [], outsourceLabId }
+// Sends the chosen tests to an outside lab (different tests may go to
+// different labs) - null/'' takes them back in-house. Without itemIds it
+// applies to every test that can still be moved.
 async function setBillLab(req, res) {
   if (!(await enabledClient(req, res))) return;
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ message: 'Order not found' });
 
   const raw = req.body.outsourceLabId;
-  if (raw === null || raw === '' || raw === undefined) {
-    if (bill.outsourceReportPath) return res.status(400).json({ message: 'A report is already uploaded for this order - it stays with its lab' });
-    await bill.update({ outsourceLabId: null });
-    return res.json({ status: null });
+  let lab = null;
+  if (raw !== null && raw !== '' && raw !== undefined) {
+    lab = await OutsourceLab.findOne({ where: { id: Number(raw), clientId: req.user.clientId, active: true } });
+    if (!lab) return res.status(400).json({ message: 'Choose one of your active outside labs' });
   }
-  const lab = await OutsourceLab.findOne({ where: { id: Number(raw), clientId: req.user.clientId, active: true } });
-  if (!lab) return res.status(400).json({ message: 'Choose one of your active outside labs' });
-  await bill.update({ outsourceLabId: lab.id });
-  return res.json({ status: outsourceStatus(bill), labName: lab.name });
+
+  const all = await activeItems(bill.id);
+  const ids = parseItemIds(req.body.itemIds);
+  const movable = (i) => !i.outsourceReportId && i.Sample?.status !== 'RELEASED';
+  const items = ids ? all.filter((i) => ids.includes(i.id)) : all.filter(movable);
+  if (ids && items.length !== ids.length) return res.status(400).json({ message: 'Some selected tests are not on this order any more - reopen it and try again' });
+  if (items.length === 0) return res.status(400).json({ message: 'Select at least one test' });
+  const uploaded = items.filter((i) => i.outsourceReportId);
+  if (uploaded.length) return res.status(400).json({ message: `Report already uploaded - stays with its lab: ${uploaded.map(nameOf).join(', ')}` });
+  const released = items.filter((i) => !movable(i));
+  if (released.length) return res.status(400).json({ message: `Already released here: ${released.map(nameOf).join(', ')}` });
+
+  await BillItem.update(
+    { outsourceLabId: lab?.id || null, outsourceSentAt: lab ? new Date() : null, outsourceSentBy: lab ? getCurrentActor() : null },
+    { where: { id: items.map((i) => i.id), billId: bill.id, outsourceReportId: null } },
+  );
+  return res.json({ status: lab ? 'SENT' : null, labName: lab?.name || null, count: items.length });
 }
 
-// POST /api/billing/bills/:billId/outsource/report  multipart: report (PDF/PNG/JPG, up to 10 MB)
-// Saves the outside lab's report and releases the order's tests, so the order
-// shows in Completed and needs no collection or result entry here.
+// POST /api/billing/bills/:billId/outsource/report  multipart: report (PDF/PNG/JPG, up to 10 MB), itemIds
+// Saves the outside lab's report for the chosen tests and releases just those
+// tests. A test that already had a report moves to the new one; a report left
+// with no tests is removed. Without itemIds it covers every sent-out test.
 async function uploadReport(req, res) {
   if (!(await enabledClient(req, res))) return;
+  const { clientId } = req.user;
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ message: 'Order not found' });
-  if (!bill.outsourceLabId) return res.status(400).json({ message: 'Choose the lab the samples were sent to first' });
+
+  const all = await activeItems(bill.id);
+  const ids = parseItemIds(req.body.itemIds);
+  const items = ids ? all.filter((i) => ids.includes(i.id)) : all.filter((i) => i.outsourceLabId);
+  if (ids && items.length !== ids.length) return res.status(400).json({ message: 'Some selected tests are not on this order any more - reopen it and try again' });
+  if (items.length === 0) return res.status(400).json({ message: 'Select the tests this report covers' });
+  const notSent = items.filter((i) => !i.outsourceLabId);
+  if (notSent.length) return res.status(400).json({ message: `Send to a lab first: ${notSent.map(nameOf).join(', ')}` });
+  if (new Set(items.map((i) => i.outsourceLabId)).size > 1) {
+    return res.status(400).json({ message: 'The selected tests went to different labs - upload one report per lab' });
+  }
+
   if (!req.file) return res.status(400).json({ message: 'Choose the report file to upload' });
   if (!fileKind(req.file.buffer)) return res.status(400).json({ message: 'The report must be a PDF, PNG or JPG file' });
   if (req.file.size > MAX_REPORT_BYTES) return res.status(400).json({ message: 'The report file must be 10 MB or smaller' });
 
   const actor = getCurrentActor();
-  const path = await saveUpload(req.user.clientId, `outsource-report-${bill.id}`, req.file);
-  await sequelize.transaction(async (t) => {
-    const samples = await Sample.findAll({
-      where: { clientId: req.user.clientId, status: { [Op.notIn]: ['RELEASED', 'CANCELLED'] } },
-      include: [{ model: BillItem, where: { billId: bill.id }, attributes: [] }, Report],
-      transaction: t,
-    });
-    const now = new Date();
-    for (const s of samples) {
-      await s.update({ status: 'RELEASED' }, { transaction: t });
+  // Each upload keeps its own file, so reports of other tests are never overwritten.
+  const path = await saveUpload(clientId, `outsource-report-${bill.id}-${crypto.randomBytes(6).toString('hex')}`, req.file);
+  const now = new Date();
+  const saved = await sequelize.transaction(async (t) => {
+    const row = await OutsourceReport.create({
+      clientId, billId: bill.id, outsourceLabId: items[0].outsourceLabId, path, uploadedAt: now, uploadedBy: actor,
+    }, { transaction: t });
+    await BillItem.update({ outsourceReportId: row.id }, { where: { id: items.map((i) => i.id), billId: bill.id }, transaction: t });
+    for (const { Sample: s } of items) {
+      if (!s || ['RELEASED', 'CANCELLED'].includes(s.status)) continue;
+      await s.update({ status: 'RELEASED' }, { transaction: t }); // eslint-disable-line no-await-in-loop
       if (s.Report) {
-        await s.Report.update({
+        await s.Report.update({ // eslint-disable-line no-await-in-loop
           status: 'RELEASED', releasedAt: now, releasedByUserId: req.user.id, releasedBy: actor,
         }, { transaction: t });
       }
     }
-    // A new upload must be printed again before the order counts as completed.
-    await bill.update({
-      outsourceReportPath: path, outsourceUploadedAt: now, outsourceUploadedBy: actor,
-      outsourcePrintedAt: null, outsourcePrintedBy: null,
-    }, { transaction: t });
+    const replaced = [...new Set(items.map((i) => i.outsourceReportId).filter(Boolean))];
+    for (const id of replaced) {
+      const left = await BillItem.count({ where: { outsourceReportId: id }, transaction: t }); // eslint-disable-line no-await-in-loop
+      if (left === 0) await OutsourceReport.destroy({ where: { id, billId: bill.id }, transaction: t }); // eslint-disable-line no-await-in-loop
+    }
+    return row;
   });
-  return res.json({ status: outsourceStatus(bill), uploadedAt: bill.outsourceUploadedAt });
+  return res.json({ reportId: saved.id, status: reportStatus(saved), uploadedAt: saved.uploadedAt, count: items.length });
 }
 
-/** What the report screen shows for an outsourced order. */
+/**
+ * Sent-out details of some bills (each with BillItems > TestMaster loaded):
+ * Map billId -> { status, labName, reports, awaiting, byItem } - no entry for
+ * an order tested fully in-house. status is the least finished of its
+ * sent-out tests: SENT, REPORT_UPLOADED, then COMPLETED (all printed).
+ */
+async function outsourceByBill(clientId, bills) {
+  const out = new Map();
+  const isOut = (i) => i.status !== 'CANCELLED' && (i.outsourceLabId || i.outsourceReportId);
+  const sentBills = bills.filter((b) => b.BillItems.some(isOut));
+  if (!sentBills.length) return out;
+  const [labs, rows] = await Promise.all([
+    OutsourceLab.findAll({ where: { clientId }, attributes: ['id', 'name'] }),
+    OutsourceReport.findAll({ where: { clientId, billId: sentBills.map((b) => b.id) }, order: [['id', 'ASC']] }),
+  ]);
+  const labName = new Map(labs.map((l) => [l.id, l.name]));
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  for (const bill of sentBills) {
+    const items = bill.BillItems.filter(isOut);
+    const byItem = new Map(items.map((i) => {
+      const row = rowById.get(i.outsourceReportId);
+      return [i.id, {
+        labId: i.outsourceLabId, labName: labName.get(i.outsourceLabId) || null,
+        reportId: row?.id || null, status: row ? reportStatus(row) : 'SENT',
+      }];
+    }));
+    const details = [...byItem.values()];
+    const reports = rows.filter((r) => r.billId === bill.id && details.some((d) => d.reportId === r.id)).map((r) => ({
+      id: r.id, labId: r.outsourceLabId, labName: labName.get(r.outsourceLabId) || null, status: reportStatus(r),
+      uploadedAt: r.uploadedAt, uploadedBy: r.uploadedBy, printedAt: r.printedAt, printedBy: r.printedBy,
+      tests: items.filter((i) => i.outsourceReportId === r.id).map(nameOf),
+    }));
+    out.set(bill.id, {
+      status: ['SENT', 'REPORT_UPLOADED', 'COMPLETED'].find((s) => details.some((d) => d.status === s)),
+      labName: [...new Set(details.map((d) => d.labName).filter(Boolean))].join(', ') || null,
+      count: items.length,
+      reports,
+      awaiting: items.filter((i) => !byItem.get(i.id).reportId).map((i) => ({ testName: nameOf(i), labName: byItem.get(i.id).labName })),
+      byItem,
+    });
+  }
+  return out;
+}
+
+/** What the report screen shows for an order's sent-out tests (null when none were sent). */
 async function outsourceInfo(bill) {
-  const [lab, patient] = await Promise.all([
-    bill.outsourceLabId ? OutsourceLab.findByPk(bill.outsourceLabId) : null,
+  const [items, patient] = await Promise.all([
+    activeItems(bill.id),
     Patient.findByPk(bill.patientId, { attributes: ['title', 'name', 'umr', 'age', 'ageUnit', 'gender'] }),
   ]);
+  const info = (await outsourceByBill(bill.clientId, [{ id: bill.id, BillItems: items }])).get(bill.id);
+  if (!info) return null;
   return {
-    billId: bill.id, billNo: bill.billNo, labName: lab?.name || null, status: outsourceStatus(bill),
-    uploadedAt: bill.outsourceUploadedAt, uploadedBy: bill.outsourceUploadedBy,
-    printedAt: bill.outsourcePrintedAt, printedBy: bill.outsourcePrintedBy,
+    billId: bill.id, billNo: bill.billNo, status: info.status, reports: info.reports, awaiting: info.awaiting,
     patient: patient ? patient.toJSON() : null,
   };
 }
 
-// POST /api/report-view/bills/:billId/outsource/print - the report on the
-// lab's letterhead as a PDF; the first print marks the order COMPLETED.
+// POST /api/report-view/bills/:billId/outsource/print  { reportId } - one
+// uploaded report on its lab's letterhead as a PDF; the first print marks its
+// tests COMPLETED. reportId may be left out when the order has just one.
 async function printReport(req, res) {
   const client = await enabledClient(req, res);
   if (!client) return;
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ message: 'Order not found' });
-  if (!bill.outsourceReportPath) return res.status(400).json({ message: 'No report has been uploaded for this order yet' });
+  const rows = await OutsourceReport.findAll({ where: { billId: bill.id, clientId: client.id }, order: [['id', 'ASC']] });
+  if (rows.length === 0) return res.status(400).json({ message: 'No report has been uploaded for this order yet' });
+  const reportId = Number(req.body?.reportId) || null;
+  if (!reportId && rows.length > 1) return res.status(400).json({ message: 'This order has more than one outside lab report - refresh the page and choose which to print' });
+  const row = reportId ? rows.find((r) => r.id === reportId) : rows[0];
+  if (!row) return res.status(404).json({ message: 'This report was replaced - reopen the order and print the new one' });
 
-  const lab = bill.outsourceLabId ? await OutsourceLab.findByPk(bill.outsourceLabId) : null;
+  const lab = row.outsourceLabId ? await OutsourceLab.findByPk(row.outsourceLabId) : null;
   // The lab's own letterhead and space; without one, the client's own letterhead
   // at full page (the client's margins are for its in-house reports).
   const useLab = !!lab?.letterheadPath;
   const [report, letterhead] = await Promise.all([
-    loadStoredFile(bill.outsourceReportPath),
+    loadStoredFile(row.path),
     loadStoredFile(useLab ? lab.letterheadPath : client.reportLetterheadPath),
   ]);
   if (!report) return res.status(404).json({ message: 'The uploaded report file could not be found - upload it again' });
@@ -222,7 +322,7 @@ async function printReport(req, res) {
   } catch (err) {
     return res.status(400).json({ message: `The uploaded report could not be read (${err.message}) - upload it again as a PDF or image` });
   }
-  if (!bill.outsourcePrintedAt) await bill.update({ outsourcePrintedAt: new Date(), outsourcePrintedBy: getCurrentActor() });
+  if (!row.printedAt) await row.update({ printedAt: new Date(), printedBy: getCurrentActor() });
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="report-${bill.billNo}.pdf"`);
@@ -230,5 +330,5 @@ async function printReport(req, res) {
 }
 
 module.exports = {
-  outsourceStatus, outsourceInfo, listLabs, listActiveLabs, createLab, updateLab, setBillLab, uploadReport, printReport,
+  outsourceByBill, outsourceInfo, listLabs, listActiveLabs, createLab, updateLab, setBillLab, uploadReport, printReport,
 };

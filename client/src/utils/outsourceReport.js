@@ -1,6 +1,6 @@
 import api from '../api/client';
 
-// An order sent to an outside lab: SENT -> REPORT_UPLOADED -> COMPLETED (printed).
+// A test (or order) sent to an outside lab: SENT -> REPORT_UPLOADED -> COMPLETED (printed).
 export const OUTSOURCE_STATUS = {
   SENT: { label: 'Sent out - report awaited', badge: 'PENDING' },
   REPORT_UPLOADED: { label: 'Report uploaded - not printed', badge: 'CREATED' },
@@ -8,14 +8,14 @@ export const OUTSOURCE_STATUS = {
 };
 
 /**
- * Opens the uploaded report, printed on the outside lab's letterhead, as a PDF
- * in a new tab (print it from there). The server marks the order Completed.
+ * Opens one uploaded report, printed on the outside lab's letterhead, as a PDF
+ * in a new tab (print it from there). The server marks its tests Completed.
  * The tab is opened before the request so pop-up blockers allow it.
  */
-export async function openOutsourceReport(billId) {
+export async function openOutsourceReport(billId, reportId) {
   const win = window.open('', '_blank');
   try {
-    const { data } = await api.post(`/report-view/bills/${billId}/outsource/print`, null, { responseType: 'blob' });
+    const { data } = await api.post(`/report-view/bills/${billId}/outsource/print`, { reportId }, { responseType: 'blob' });
     const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
     if (win) win.location.href = url;
     else window.location.href = url;

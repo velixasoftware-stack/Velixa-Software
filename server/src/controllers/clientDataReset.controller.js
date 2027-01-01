@@ -25,6 +25,7 @@ const AREAS = [
     exports: {
       bill: 'SELECT * FROM bill WHERE "clientId" = :c',
       bill_item: 'SELECT bi.* FROM bill_item bi JOIN bill b ON b.id = bi."billId" WHERE b."clientId" = :c',
+      outsource_report: 'SELECT * FROM outsource_report WHERE "clientId" = :c',
       bill_discount: 'SELECT x.* FROM bill_discount x JOIN bill b ON b.id = x."billId" WHERE b."clientId" = :c',
       due_payment: 'SELECT x.* FROM due_payment x JOIN bill b ON b.id = x."billId" WHERE b."clientId" = :c',
       refund: 'SELECT x.* FROM refund x JOIN bill b ON b.id = x."billId" WHERE b."clientId" = :c',
@@ -166,6 +167,7 @@ const RANGED_BILLS_AREA = {
   exports: {
     bill: `SELECT * FROM bill WHERE id IN (${RANGE_BILLS})`,
     bill_item: `SELECT * FROM bill_item WHERE id IN (${RANGE_BILL_ITEMS})`,
+    outsource_report: `SELECT * FROM outsource_report WHERE "billId" IN (${RANGE_BILLS})`,
     bill_discount: `SELECT * FROM bill_discount WHERE "billId" IN (${RANGE_BILLS})`,
     due_payment: `SELECT * FROM due_payment WHERE "billId" IN (${RANGE_BILLS})`,
     refund: `SELECT * FROM refund WHERE "billId" IN (${RANGE_BILLS})`,

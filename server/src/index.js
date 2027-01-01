@@ -173,6 +173,23 @@ async function start() {
     'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceUploadedBy" VARCHAR(255)',
     'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourcePrintedAt" TIMESTAMPTZ',
     'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourcePrintedBy" VARCHAR(255)',
+    // Test-wise send-out - see BillItem.outsourceLabId / OutsourceReport.
+    'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceLabId" INTEGER REFERENCES outsource_lab(id) ON DELETE SET NULL',
+    'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceReportId" INTEGER REFERENCES outsource_report(id) ON DELETE SET NULL',
+    'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceSentAt" TIMESTAMPTZ',
+    'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceSentBy" VARCHAR(255)',
+    'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceMigrated" BOOLEAN NOT NULL DEFAULT false',
+    // Orders sent out as a whole, before test-wise send-out: copied to their
+    // tests once per order (outsourceMigrated), so later changes stay.
+    `INSERT INTO outsource_report ("clientId", "billId", "outsourceLabId", path, "uploadedAt", "uploadedBy", "printedAt", "printedBy", "createdAt", "updatedAt")
+      SELECT "clientId", id, "outsourceLabId", "outsourceReportPath", "outsourceUploadedAt", "outsourceUploadedBy", "outsourcePrintedAt", "outsourcePrintedBy", now(), now()
+      FROM bill WHERE "outsourceReportPath" IS NOT NULL AND NOT "outsourceMigrated"`,
+    `UPDATE bill_item i SET "outsourceLabId" = b."outsourceLabId",
+      "outsourceReportId" = (SELECT max(r.id) FROM outsource_report r WHERE r."billId" = b.id)
+      FROM bill b WHERE b.id = i."billId" AND i.status = 'ACTIVE' AND NOT b."outsourceMigrated"
+      AND (b."outsourceLabId" IS NOT NULL OR b."outsourceReportPath" IS NOT NULL)`,
+    `UPDATE bill SET "outsourceMigrated" = true WHERE NOT "outsourceMigrated"
+      AND ("outsourceLabId" IS NOT NULL OR "outsourceReportPath" IS NOT NULL)`,
     // Expenses - see Client.allowExpenses / Expense.
     'ALTER TABLE client ADD COLUMN IF NOT EXISTS "allowExpenses" BOOLEAN NOT NULL DEFAULT false',
     // Bill Receipt print format - see Client.billPrintFormat.

@@ -99,7 +99,7 @@ async function listOrders(req, res) {
     where: { clientId, status: PENDING, createdAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
     include: sampleInclude, order: [['id', 'ASC']], limit: 500,
   });
-  const orders = samples.filter((s) => s.BillItem?.status !== 'CANCELLED').map((s) => orderJson(s, maps)).filter(Boolean);
+  const orders = samples.filter((s) => s.BillItem?.status !== 'CANCELLED' && !s.BillItem?.outsourceLabId).map((s) => orderJson(s, maps)).filter(Boolean);
   log(clientId, { instrumentCode: instrument?.code, direction: 'ORDER_OUT', status: 'OK', detail: `${orders.length} pending order(s) listed` });
   return res.json({ instrument: instrument?.code || null, count: orders.length, orders });
 }
@@ -118,6 +118,7 @@ async function getOrder(req, res) {
   if (!s) return fail(404, 'No sample with this barcode');
   if (s.status === 'PENDING_COLLECTION') return fail(409, 'Sample not collected yet');
   if (s.status === 'CANCELLED' || s.BillItem?.status === 'CANCELLED') return fail(409, 'Test was cancelled');
+  if (s.BillItem?.outsourceLabId) return fail(409, 'Test was sent to an outside lab');
   if (['VERIFIED', 'RELEASED'].includes(s.status)) return fail(409, `Already ${s.status.toLowerCase()} - not sent again`);
   const order = orderJson(s, instrument ? await codeMaps(instrument.id) : null);
   if (!order) return fail(404, `${instrument.code} runs none of this sample's tests (no code mapping)`);
@@ -144,6 +145,7 @@ async function acceptResults(clientId, instrument, barcode, results) {
   const sample = await Sample.findOne({ where: { clientId, barcode: String(barcode).trim() }, include: sampleInclude });
   if (!sample) return reject('No sample with this barcode');
   if (sample.BillItem?.status === 'CANCELLED' || sample.status === 'CANCELLED') return reject('Test was cancelled');
+  if (sample.BillItem?.outsourceLabId) return reject('Test was sent to an outside lab');
   if (sample.status === 'PENDING_COLLECTION') return reject('Sample not collected yet');
   if (!ACCEPTS_RESULTS.includes(sample.status)) return reject(`Report already ${sample.status.toLowerCase()} - machine result not applied (re-open it in LIMS to change)`);
 

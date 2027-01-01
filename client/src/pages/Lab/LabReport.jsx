@@ -602,7 +602,7 @@ export default function LabReport({ publicToken } = {}) {
 
   if (error) return <div className="card"><p className="error-text">{error}</p></div>;
   if (!report) return <p>Loading…</p>;
-  // Sent to an outside lab: its uploaded report, on that lab's letterhead.
+  // Everything reported by outside labs: their uploaded reports, on their letterheads.
   if (report.outsource) return <OutsourceReport info={report.outsource} />;
 
   const { tests } = report;
@@ -681,6 +681,9 @@ export default function LabReport({ publicToken } = {}) {
           <button onClick={() => window.print()}>Print Report</button>
         </div>
       </div>
+
+      {/* Some tests were sent to an outside lab - their own reports (staff only). */}
+      {report.outsourced && <OutsourceReport info={report.outsourced} beside />}
 
       {/* On screen: one continuous sheet - unless the letterhead is a full A4
           page. Its footer artwork would then land in the middle of a long

@@ -99,6 +99,7 @@ export function TestStatusDetail({ tests }) {
               <span className="test-card-name" title={t.testName}>{t.testName}</span>
               <StatusPill status={key} />
             </div>
+            {t.outsource && key !== 'CANCELLED' && <div className="cell-sub">Sent to {t.outsource.labName || 'outside lab'}</div>}
             {key === 'CANCELLED' ? (
               <div className="test-card-cancelled">Cancelled{Number(t.refundedAmount) > 0 ? ` · ₹${Number(t.refundedAmount).toFixed(2)} refunded` : ''}</div>
             ) : (

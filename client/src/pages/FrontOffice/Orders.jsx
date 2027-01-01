@@ -6,7 +6,8 @@ import { Icon } from '../../components/Icons';
 import { StatusLegend, TestStatusSummary, TestStatusDetail } from '../../components/TestStatus';
 import { doctorLabel, patientLabel } from '../../utils/format';
 import AuditTrail from '../../components/AuditTrail';
-import { OUTSOURCE_STATUS, openOutsourceReport } from '../../utils/outsourceReport';
+import SendOutDialog from '../../components/SendOutDialog';
+import { OUTSOURCE_STATUS } from '../../utils/outsourceReport';
 import { isThermal, printThermalReceipt } from '../../components/ThermalReceipt';
 
 const REFUND_MODES = ['Cash', 'Card', 'UPI', 'Insurance'];
@@ -50,14 +51,10 @@ export default function Orders() {
   const [discountError, setDiscountError] = useState('');
   const [discountSaving, setDiscountSaving] = useState(false);
 
-  // Send Out: an order whose samples go to an outside lab (when Chief Admin allows it).
+  // Send Out: tests whose samples go to an outside lab (when Chief Admin allows it).
   const [outsourceLabs, setOutsourceLabs] = useState([]);
-  const [outsourceBill, setOutsourceBill] = useState(null);
-  const [outsourceLabId, setOutsourceLabId] = useState('');
-  const [outsourceFile, setOutsourceFile] = useState(null);
-  const [outsourceBusy, setOutsourceBusy] = useState(false);
-  const [outsourceError, setOutsourceError] = useState('');
-  const [outsourceMessage, setOutsourceMessage] = useState('');
+  const [outsourceBillId, setOutsourceBillId] = useState(null);
+  const outsourceBill = bills.find((b) => b.id === outsourceBillId);
 
   async function load() {
     const { data } = await api.get('/billing/bills');
@@ -91,52 +88,6 @@ export default function Orders() {
     }
   }
   useEffect(() => { load(); loadSettings(); }, []);
-
-  function openOutsource(b) {
-    setOutsourceBill(b);
-    setOutsourceLabId(b.outsource?.labId ? String(b.outsource.labId) : '');
-    setOutsourceFile(null);
-    setOutsourceError('');
-    setOutsourceMessage('');
-  }
-
-  // Runs one Send Out step, then refreshes the list and the open order.
-  async function outsourceStep(action, message) {
-    if (outsourceBusy) return;
-    setOutsourceBusy(true); setOutsourceError(''); setOutsourceMessage('');
-    try {
-      await action();
-      const data = await load();
-      setOutsourceBill((cur) => data.find((x) => x.id === cur?.id) || cur);
-      setOutsourceMessage(message);
-    } catch (err) {
-      setOutsourceError(err.response?.data?.message || err.message || 'Something went wrong');
-    } finally {
-      setOutsourceBusy(false);
-    }
-  }
-
-  function saveOutsourceLab() {
-    const lab = outsourceLabs.find((l) => String(l.id) === outsourceLabId);
-    outsourceStep(
-      () => api.put(`/billing/bills/${outsourceBill.id}/outsource`, { outsourceLabId: outsourceLabId || null }),
-      lab ? `Marked as sent to ${lab.name}.` : 'This order is back to in-house testing.',
-    );
-  }
-
-  function uploadOutsourceReport() {
-    if (!outsourceFile) { setOutsourceError('Choose the report file first'); return; }
-    const fd = new FormData();
-    fd.append('report', outsourceFile);
-    outsourceStep(async () => {
-      await api.post(`/billing/bills/${outsourceBill.id}/outsource/report`, fd);
-      setOutsourceFile(null);
-    }, 'Report uploaded. The order is now in Completed - print it to finish.');
-  }
-
-  function printOutsource() {
-    outsourceStep(() => openOutsourceReport(outsourceBill.id), 'Report opened in a new tab. The order is completed.');
-  }
 
   const filtered = bills.filter((b) => {
     const q = search.toLowerCase();
@@ -326,53 +277,7 @@ export default function Orders() {
       <StatusLegend showReceived={!!settings?.requireBarcodeReceive} />
       {auditBillId && <AuditTrail billId={auditBillId} onClose={() => setAuditBillId(null)} />}
       {outsourceBill && (
-        <div className="modal-overlay" onClick={() => setOutsourceBill(null)}>
-          <div className="modal-card" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="modal-close-btn" onClick={() => setOutsourceBill(null)} aria-label="Close">×</button>
-            <h2>Send Out - {outsourceBill.billNo}</h2>
-            <p style={{ fontSize: 13, color: '#64748b' }}>
-              {patientLabel(outsourceBill.patient)} · {outsourceBill.tests.length} test{outsourceBill.tests.length === 1 ? '' : 's'}.
-              The whole order goes to the lab you choose: no collection or result entry here. Upload the report the lab
-              sends back (PDF, JPG or PNG); it prints as it is on that lab's letterhead.
-            </p>
-            {outsourceBill.outsource && (
-              <p>Status: <span className={`badge ${OUTSOURCE_STATUS[outsourceBill.outsource.status]?.badge || ''}`}>{OUTSOURCE_STATUS[outsourceBill.outsource.status]?.label}</span></p>
-            )}
-            {outsourceError && <p className="error-text">{outsourceError}</p>}
-            {outsourceMessage && <p className="success-text">{outsourceMessage}</p>}
-
-            <h4 style={{ margin: '12px 0 6px' }}>1. Lab the samples were sent to</h4>
-            {outsourceLabs.length === 0 ? (
-              <p className="cell-sub">No outside labs yet - a Manager adds them in Report Branding &gt; Outside Labs.</p>
-            ) : (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select value={outsourceLabId} onChange={(e) => setOutsourceLabId(e.target.value)} style={{ flex: 1 }}>
-                  <option value="">Not sent out (test in-house)</option>
-                  {outsourceLabs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
-                <button type="button" onClick={saveOutsourceLab}
-                  disabled={outsourceBusy || outsourceLabId === (outsourceBill.outsource?.labId ? String(outsourceBill.outsource.labId) : '')}>
-                  Save
-                </button>
-              </div>
-            )}
-
-            <h4 style={{ margin: '16px 0 6px' }}>2. Upload the lab's report</h4>
-            {outsourceBill.outsource ? (
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input type="file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setOutsourceFile(e.target.files[0] || null)} style={{ flex: 1 }} />
-                <button type="button" onClick={uploadOutsourceReport} disabled={outsourceBusy || !outsourceFile}>
-                  {outsourceBill.outsource.status === 'SENT' ? 'Upload' : 'Replace'}
-                </button>
-              </div>
-            ) : <p className="cell-sub">Choose and save the lab first.</p>}
-
-            <h4 style={{ margin: '16px 0 6px' }}>3. Print the report</h4>
-            {outsourceBill.outsource && outsourceBill.outsource.status !== 'SENT' ? (
-              <button type="button" onClick={printOutsource} disabled={outsourceBusy}>Print Report</button>
-            ) : <p className="cell-sub">Available once the report is uploaded. Printing marks the order Completed.</p>}
-          </div>
-        </div>
+        <SendOutDialog key={outsourceBill.id} bill={outsourceBill} labs={outsourceLabs} reload={load} onClose={() => setOutsourceBillId(null)} />
       )}
       <table className="orders-table">
         <thead>
@@ -395,6 +300,7 @@ export default function Orders() {
                       <span className={`badge ${OUTSOURCE_STATUS[b.outsource.status]?.badge || ''}`}>
                         {b.outsource.status === 'COMPLETED' ? 'Completed' : b.outsource.status === 'REPORT_UPLOADED' ? 'Report uploaded' : 'Sent out'}
                       </span>{' '}{b.outsource.labName}
+                      {b.outsource.count < b.tests.filter((t) => t.itemStatus !== 'CANCELLED').length ? ` · ${b.outsource.count} test${b.outsource.count === 1 ? '' : 's'}` : ''}
                     </div>
                   )}
                 </td>
@@ -427,7 +333,7 @@ export default function Orders() {
                     <Icon name="reports" size={15} />
                   </button>
                   {settings?.allowOutsourceReports && (
-                    <button className="icon-btn" title="Send Out / Upload Report" aria-label="Send Out / Upload Report" onClick={() => openOutsource(b)}>
+                    <button className="icon-btn" title="Send Out / Upload Report" aria-label="Send Out / Upload Report" onClick={() => setOutsourceBillId(b.id)}>
                       <Icon name="upload" size={15} />
                     </button>
                   )}
