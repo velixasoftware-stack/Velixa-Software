@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import api from '../api/client';
+import api, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { isMobileApp } from '../utils/nativeApp';
 
@@ -160,8 +160,18 @@ export default function Login({ variant = 'client' }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [retryNote, setRetryNote] = useState(''); // "server starting" while a login is retried
+  useEffect(() => {
+    if (!loading) { setRetryNote(''); return undefined; }
+    const onRetry = () => setRetryNote('The server is starting - this can take up to a minute. Please wait, you will be signed in automatically.');
+    window.addEventListener('api-retry', onRetry);
+    return () => window.removeEventListener('api-retry', onRetry);
+  }, [loading]);
   const { loginChiefAdmin, loginClientUser, sessionMessage, clearSessionMessage } = useAuth();
   const navigate = useNavigate();
+
+  // Wakes a sleeping server as soon as this page opens, not at Sign In.
+  useEffect(() => { api.get('/health').catch(() => {}); }, []);
 
   useEffect(() => {
     if (isChief) return undefined;
@@ -194,7 +204,7 @@ export default function Login({ variant = 'client' }) {
         navigate('/app');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed');
+      setError(apiErrorMessage(err, 'Login failed'));
     } finally {
       setLoading(false);
     }
@@ -279,6 +289,7 @@ export default function Login({ variant = 'client' }) {
               </div>
             </label>
             {error && <p className="error-text"><IconAlert />{error}</p>}
+            {loading && retryNote && <p className="cell-sub" style={{ margin: '4px 0' }}>{retryNote}</p>}
             <button type="submit" className="login-submit" disabled={loading}>
               {loading ? 'Signing in…' : 'Sign In'}
             </button>
