@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
+import { SuggestionSettings } from './ResultSuggestions';
 import { formulaError } from '../utils/formula';
 
 // {12} -> [Hemoglobin] so a formula reads in parameter names.
@@ -207,6 +208,7 @@ export default function ParameterDetailsEditor({ apiBase, param, isClient, onSav
       {message && <p style={{ color: '#166534', fontSize: 13, margin: '6px 0 0' }}>{message}</p>}
       {error && <p className="error-text" style={{ margin: '6px 0 0' }}>{error}</p>}
     </form>
+    {isClient && <SuggestionSettings param={param} onSaved={onSaved} />}
     <ResultEntrySettings apiBase={apiBase} param={param} testParams={testParams} readOnly={labOnly} onSaved={onSaved} />
     </>
   );

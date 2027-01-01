@@ -554,6 +554,18 @@ const ClientParameterTrend = sequelize.define('ClientParameterTrend', {
   indexes: [{ unique: true, fields: ['clientId', 'parameterId'] }],
 });
 
+// The results a client wants offered for a parameter (e.g. HIV: Negative,
+// Positive) - picked from a list at result entry instead of typed. Works for
+// universal and own parameters, for that client only. No row = typed in.
+const ClientParameterSuggestion = sequelize.define('ClientParameterSuggestion', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  suggestions: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] }, // ["Negative", "Positive"], in display order
+  ...AUDIT_FIELDS,
+}, {
+  tableName: 'client_parameter_suggestion',
+  indexes: [{ unique: true, fields: ['clientId', 'parameterId'] }],
+});
+
 // A clinic's own name / unit / method for a universal (Chief Admin) parameter,
 // shown on its result entry and reports only. Null field = Chief Admin's
 // value. Kept apart from ClientParameterOverride (ranges) so changing a unit
@@ -1176,6 +1188,11 @@ ClientParameterTrend.belongsTo(Client, { foreignKey: 'clientId' });
 ParameterMaster.hasMany(ClientParameterTrend, { foreignKey: { name: 'parameterId', allowNull: false }, onDelete: 'CASCADE' });
 ClientParameterTrend.belongsTo(ParameterMaster, { foreignKey: 'parameterId' });
 
+Client.hasMany(ClientParameterSuggestion, { foreignKey: { name: 'clientId', allowNull: false }, onDelete: 'CASCADE' });
+ClientParameterSuggestion.belongsTo(Client, { foreignKey: 'clientId' });
+ParameterMaster.hasMany(ClientParameterSuggestion, { foreignKey: { name: 'parameterId', allowNull: false }, onDelete: 'CASCADE' });
+ClientParameterSuggestion.belongsTo(ParameterMaster, { foreignKey: 'parameterId' });
+
 Client.hasMany(ClientParameterLabel, { foreignKey: { name: 'clientId', allowNull: false }, onDelete: 'CASCADE' });
 ClientParameterLabel.belongsTo(Client, { foreignKey: 'clientId' });
 ParameterMaster.hasMany(ClientParameterLabel, { foreignKey: { name: 'parameterId', allowNull: false }, onDelete: 'CASCADE' });
@@ -1426,6 +1443,7 @@ module.exports = {
   ClientTestShortName,
   ClientTestSpecimen,
   ClientParameterTrend,
+  ClientParameterSuggestion,
   ClientHiddenParameter,
   ClientParameterLabel,
   ClientTestPrice,

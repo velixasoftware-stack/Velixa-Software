@@ -1869,3 +1869,25 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #60a5fa
 .fd-split-ok { color: #166534; font-weight: 700; }
 .fd-split-warn { color: #b45309; font-weight: 700; }
 @media (max-width: 600px) { .fd-split-row { grid-template-columns: 1fr 1fr 34px; } .fd-split-row > :nth-child(3) { grid-column: 1 / 3; } }
+
+/* Result suggestions - Test Parameters and result entry */
+.suggestion-box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin: 0 0 14px; }
+.suggestion-box h4 { margin: 0 0 4px; }
+.suggestion-box h4 small { color: #64748b; font-weight: 400; }
+.suggestion-tick { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.suggestion-tick input { width: 16px; height: 16px; flex-shrink: 0; }
+.suggestion-list { margin: 0 0 10px 24px; }
+.suggestion-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; max-width: 420px; }
+.suggestion-row > span { width: 20px; font-size: 12px; color: #64748b; text-align: right; }
+.suggestion-row input { flex: 1; min-width: 0; margin: 0; }
+.suggestion-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.suggestion-presets button { padding: 3px 9px; font-size: 12px; margin: 0; }
+.suggestion-presets small { color: #64748b; margin-left: 6px; }
+.suggestion-saved { color: #166534; font-size: 13px; margin: 6px 0 0; }
+.rt-input select { width: 150px; max-width: 100%; height: 30px; padding: 2px 6px; margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 600; background: #fff; }
+.rt-input select.abnormal { border-color: #ef4444; color: #dc2626; background: #fff5f5; }
+.rt-list-btn { padding: 2px 8px; margin: 0; font-size: 12px; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+.review-interpretation-card select { width: 100%; max-width: 420px; margin: 0 0 6px; }
+@media (max-width: 700px) { .rt-input select { height: 34px; font-size: 16px; } }
+.rt-input input.rt-typed { width: 130px; }
+.release-result { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; text-align: left; }

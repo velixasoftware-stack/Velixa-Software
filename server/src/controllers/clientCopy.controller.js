@@ -1,6 +1,6 @@
 const {
   sequelize, Client, TestMaster, ParameterMaster, ParameterNormalRange,
-  ClientParameterOverride, ClientParameterLabel, ClientParameterTrend, ClientHiddenParameter,
+  ClientParameterOverride, ClientParameterLabel, ClientParameterTrend, ClientHiddenParameter, ClientParameterSuggestion,
   ClientTestPrice, ClientTestShortName, ClientTestSpecimen,
 } = require('../models');
 
@@ -13,7 +13,8 @@ const {
  *    with their age/gender normal-range rows and the tests they're assigned to
  *  - normalRanges:  its own copy of the ranges / printed range text of a
  *    Chief Admin (universal) parameter (ClientParameterOverride + its rows)
- *  - labels:        its own name / unit / method for a universal parameter
+ *  - labels:        its own name / unit / method for a universal parameter, and
+ *    the result suggestions it set for any parameter
  *  - testSettings:  its specimen and short name per test
  *  - hiddenTrend:   universal parameters it removed from a test, and which
  *    parameters print the AI trend
@@ -46,13 +47,14 @@ async function collectSource(clientId) {
   const overrides = await ClientParameterOverride.findAll({ where: { clientId } });
   const labels = await ClientParameterLabel.findAll({ where: { clientId } });
   const trends = await ClientParameterTrend.findAll({ where: { clientId } });
+  const suggestions = await ClientParameterSuggestion.findAll({ where: { clientId } });
   const hidden = await ClientHiddenParameter.findAll({ where: { clientId } });
   const specimens = await ClientTestSpecimen.findAll({ where: { clientId } });
   const shortNames = await ClientTestShortName.findAll({ where: { clientId } });
   const prices = await ClientTestPrice.findAll({ where: { clientId } });
 
   // Which tests a universal parameter belongs to: its home test plus any it's assigned to.
-  const universalIds = [...new Set([...overrides, ...labels, ...trends].map((r) => r.parameterId))];
+  const universalIds = [...new Set([...overrides, ...labels, ...trends, ...suggestions].map((r) => r.parameterId))];
   const universal = universalIds.length
     ? await ParameterMaster.findAll({ where: { id: universalIds, clientId: null }, attributes: ['id', 'testId', 'parameterName'] })
     : [];
@@ -64,7 +66,7 @@ async function collectSource(clientId) {
   const universalById = new Map(universal.map((p) => [p.id, p]));
 
   return {
-    client, ownParams, ownLinks, overrides, labels, trends, hidden, specimens, shortNames, prices,
+    client, ownParams, ownLinks, overrides, labels, trends, suggestions, hidden, specimens, shortNames, prices,
     testsOfParam, universalById,
   };
 }
@@ -73,7 +75,7 @@ async function collectSource(clientId) {
 function summarise(src, testById) {
   const rows = new Map();
   const row = (tid) => {
-    if (!rows.has(tid)) rows.set(tid, { testId: tid, ownParameters: 0, normalRanges: 0, labels: 0, specimen: null, shortName: null, hidden: 0, trend: 0, price: null, createdBySource: false });
+    if (!rows.has(tid)) rows.set(tid, { testId: tid, ownParameters: 0, normalRanges: 0, labels: 0, suggestions: 0, specimen: null, shortName: null, hidden: 0, trend: 0, price: null, createdBySource: false });
     return rows.get(tid);
   };
   const forParam = (pid, field) => { for (const tid of src.testsOfParam.get(pid) || []) row(tid)[field] += 1; };
@@ -81,6 +83,7 @@ function summarise(src, testById) {
   for (const p of src.ownParams) forParam(p.id, 'ownParameters');
   for (const o of src.overrides) if (src.universalById.has(o.parameterId)) forParam(o.parameterId, 'normalRanges');
   for (const l of src.labels) if (src.universalById.has(l.parameterId)) forParam(l.parameterId, 'labels');
+  for (const s of src.suggestions) forParam(s.parameterId, 'suggestions');
   for (const t of src.trends) forParam(t.parameterId, 'trend');
   for (const h of src.hidden) row(h.testId).hidden += 1;
   for (const s of src.specimens) row(s.testId).specimen = s.sampleType;
@@ -155,7 +158,7 @@ async function runCopy(req, res) {
   // A parameter is in scope when any test it belongs to is ticked.
   const inScope = (pid) => [...(src.testsOfParam.get(pid) || [])].some((tid) => testIds.has(tid));
 
-  const done = { ownParameters: 0, rangeRows: 0, normalRanges: 0, labels: 0, specimens: 0, shortNames: 0, hidden: 0, trend: 0, prices: 0 };
+  const done = { ownParameters: 0, rangeRows: 0, normalRanges: 0, labels: 0, suggestions: 0, specimens: 0, shortNames: 0, hidden: 0, trend: 0, prices: 0 };
   const skipped = { ownParameters: 0, normalRanges: 0, labels: 0, specimens: 0, shortNames: 0, prices: 0 };
 
   await sequelize.transaction(async (transaction) => {
@@ -240,6 +243,15 @@ async function runCopy(req, res) {
         // eslint-disable-next-line no-await-in-loop
         await upsert(ClientParameterLabel, { parameterId: l.parameterId }, { parameterName: l.parameterName, unit: l.unit, method: l.method }, 'labels', 'labels');
       }
+    }
+
+    // Suggestions on the source's own parameter go to the target's copy of it (only if that was copied).
+    for (const s of src.suggestions) {
+      const own = src.ownParams.some((p) => p.id === s.parameterId);
+      const parameterId = own ? paramMap.get(s.parameterId) : s.parameterId;
+      if (!parameterId || !inScope(s.parameterId) || (!own && !parts.has('labels'))) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await upsert(ClientParameterSuggestion, { parameterId }, { suggestions: s.suggestions }, 'suggestions');
     }
 
     if (parts.has('testSettings')) {

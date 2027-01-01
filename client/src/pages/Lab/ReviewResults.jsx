@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../../api/client';
 import { RemarksContent, parseRemarksTable } from '../../components/Remarks';
+import { SuggestionSelect } from '../../components/ResultSuggestions';
 import Sparkline from '../../components/Sparkline';
 import { evaluateFormula, ageInYears, differentialTotal } from '../../utils/formula';
 
@@ -515,15 +516,25 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                             </td>
                             <td className="rt-result">
                               <div className="rt-input">
-                                <input
-                                  className={`${flag ? 'abnormal' : ''}${calc ? ' rt-calc' : ''}`}
-                                  value={value}
-                                  readOnly={calc}
-                                  tabIndex={calc ? -1 : undefined}
-                                  title={calc ? 'Calculated automatically from the other values' : undefined}
-                                  onChange={(e) => setValue(sample.id, p.id, e.target.value)}
-                                  aria-label={`${p.parameterName} result`}
-                                />
+                                {p.suggestions?.length > 0 && !calc ? (
+                                  <SuggestionSelect
+                                    className={flag ? 'abnormal' : ''}
+                                    value={value}
+                                    suggestions={p.suggestions}
+                                    onChange={(v) => setValue(sample.id, p.id, v)}
+                                    label={`${p.parameterName} result`}
+                                  />
+                                ) : (
+                                  <input
+                                    className={`${flag ? 'abnormal' : ''}${calc ? ' rt-calc' : ''}`}
+                                    value={value}
+                                    readOnly={calc}
+                                    tabIndex={calc ? -1 : undefined}
+                                    title={calc ? 'Calculated automatically from the other values' : undefined}
+                                    onChange={(e) => setValue(sample.id, p.id, e.target.value)}
+                                    aria-label={`${p.parameterName} result`}
+                                  />
+                                )}
                                 <span className="rt-unit">{p.unit}</span>
                                 {calc && <span className="rt-tag calc" title="Calculated automatically">Auto</span>}
                                 {fromDefault && <span className="rt-tag default" title="Default result from the master - check it or change it">Default</span>}
@@ -569,6 +580,20 @@ export default function ReviewResults({ group, focusSampleId, onClose, onSaved, 
                 {paramsFor(sample).filter((p) => p.isInterpretation).map((p) => (
                   <div className="review-interpretation-card" key={p.id}>
                     <div className="p-name">{p.parameterCode ? `[${p.parameterCode}] ` : ''}{p.parameterName}</div>
+                    {p.suggestions?.length > 0 && (
+                      // Adds the picked text to the box, where it can still be edited.
+                      <select
+                        value=""
+                        aria-label={`${p.parameterName} suggestions`}
+                        onChange={(e) => {
+                          const text = (values[sample.id]?.[p.id] || '').trimEnd();
+                          setValue(sample.id, p.id, text ? `${text}\n${e.target.value}` : e.target.value);
+                        }}
+                      >
+                        <option value="">Select a suggestion to add…</option>
+                        {p.suggestions.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    )}
                     <textarea
                       rows={3}
                       value={values[sample.id]?.[p.id] || ''}

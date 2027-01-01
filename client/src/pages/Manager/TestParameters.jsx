@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import api from '../../api/client';
 import ParamOrder from '../../components/ParamOrder';
 import ParameterDetailsEditor from '../../components/ParameterDetailsEditor';
+import { SuggestionFields, filledSuggestions } from '../../components/ResultSuggestions';
 import { Icon } from '../../components/Icons';
 import SpecimenEditor from '../../components/SpecimenEditor';
 import SearchSelect from '../../components/SearchSelect';
@@ -60,6 +61,7 @@ export default function TestParameters() {
 
   const [showParamModal, setShowParamModal] = useState(false);
   const [paramForm, setParamForm] = useState(blankParamForm());
+  const [suggestions, setSuggestions] = useState(null); // results to pick from for the parameter being created (null = not ticked)
   const [rangeRows, setRangeRows] = useState([]); // extra age/gender-specific rules for the parameter being created
   // Clubs Range Low/High and the age/gender rows into the printed Normal Range box until edited by hand.
   const [savingParam, setSavingParam] = useState(false);
@@ -146,6 +148,7 @@ export default function TestParameters() {
     setError('');
     setParamForm(blankParamForm());
     setRangeRows([]);
+    setSuggestions(null);
     setParamCopySearch('');
     setShowParamModal(true);
   }
@@ -154,10 +157,12 @@ export default function TestParameters() {
     e.preventDefault();
     if (savingParam) return; // guard against rapid double-submit creating a duplicate parameter
     setError('');
+    const picks = suggestions ? filledSuggestions(suggestions) : undefined;
+    if (picks && !picks.length) { setError('Enter at least one suggestion, or untick the box'); return; }
     const normalRanges = paramForm.isInterpretation ? [] : rangeRows.filter(rowFilled);
     setSavingParam(true);
     try {
-      await api.post(`/test-config/tests/${selectedTestId}/parameters`, { ...paramForm, normalRanges });
+      await api.post(`/test-config/tests/${selectedTestId}/parameters`, { ...paramForm, normalRanges, suggestions: picks });
       setShowParamModal(false);
       loadAll();
     } catch (err) {
@@ -398,6 +403,7 @@ It will no longer appear on result entry. Reports already released keep their va
                             Shared
                           </span>
                         )}
+                        {p.suggestions?.length > 0 && <div style={{ fontSize: 11, color: '#0f766e' }}>Suggestions: {p.suggestions.join(' / ')}</div>}
                         {p.method && <div style={{ fontSize: 11, color: '#94a3b8' }}>{p.method}</div>}
                       </td>
                       <td>{p.unit || '—'}</td>
@@ -543,6 +549,8 @@ It will no longer appear on result entry. Reports already released keep their va
                 <span>This is a free-text interpretation parameter (e.g. a Widal conclusion, culture &amp; sensitivity report) - no numeric value or normal range</span>
               </label>
 
+              <SuggestionFields list={suggestions} onChange={setSuggestions} />
+
               <label style={{ display: 'block', marginTop: 10 }}><span>Description (clinical notes, interpretation, etc. — optional)</span>
                 <textarea
                   rows={5}
@@ -608,6 +616,7 @@ It will no longer appear on result entry. Reports already released keep their va
               )}
 
               <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                {error && <p className="error-text" style={{ margin: 0, alignSelf: 'center', order: 3 }}>{error}</p>}
                 <button type="submit" disabled={savingParam}>{savingParam ? 'Adding…' : 'Add Parameter'}</button>
                 <button type="button" className="secondary" onClick={() => setShowParamModal(false)}>Cancel</button>
               </div>

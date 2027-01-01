@@ -4,6 +4,7 @@ import api from '../../api/client';
 import { getLabelConfig, printLabels } from '../../utils/labelPrint';
 import { Icon } from '../../components/Icons';
 import ReviewResults from './ReviewResults';
+import { SuggestionSelect } from '../../components/ResultSuggestions';
 import { StatusLegend, StatusPill, TestStatusSummary, TestStatusList } from '../../components/TestStatus';
 import { TEST_TYPE_LABEL, conflictsWith } from '../../utils/testType';
 
@@ -156,6 +157,7 @@ export default function Laboratory() {
   const [notice, setNotice] = useState(''); // e.g. which tests a Review Results save couldn't verify
   const [busy, setBusy] = useState(false);
   const [confirmRelease, setConfirmRelease] = useState(null); // samples[] pending a release confirmation, or null
+  const [releaseValues, setReleaseValues] = useState({}); // results changed in that window: sampleId -> { parameterId: value }
   const [revokeFor, setRevokeFor] = useState(null); // { billId, patient, candidates: samples[] } open in the Revoke dialog, or null
   const [revokeIds, setRevokeIds] = useState(() => new Set());
   const [revokeReason, setRevokeReason] = useState('');
@@ -311,7 +313,7 @@ export default function Laboratory() {
       // Only the still-VERIFIED tests need releasing - an already-RELEASED one
       // in the same bucket (Report Release covers both) would 400 if re-sent.
       const toRelease = group.samples.filter((s) => s.status === 'VERIFIED');
-      setConfirmRelease(toRelease);
+      openRelease(toRelease);
     } else if (kind === 'report') {
       navigate(`/app/report/${group.billId}`);
     } else {
@@ -319,10 +321,34 @@ export default function Laboratory() {
     }
   }
 
+  function openRelease(list) {
+    setReleaseValues({});
+    setConfirmRelease(list);
+  }
+
+  // A test's parameters with result suggestions (calculated and free-text ones
+  // aside), each with its saved value - shown, and changeable, at release.
+  function suggestedResults(sample) {
+    return (sample.BillItem?.TestMaster?.ParameterMasters || [])
+      .filter((p) => p.suggestions?.length && !p.isInterpretation && !(labAuto.autoCalculate && p.formula))
+      .map((p) => ({ param: p, value: sample.Results?.find((r) => r.parameterId === p.id)?.value || '' }));
+  }
+
   function handleConfirmRelease() {
     const toRelease = confirmRelease;
+    const edits = releaseValues;
     setConfirmRelease(null);
-    runAction(() => Promise.all(toRelease.map((s) => doAction(s, 'release'))));
+    runAction(() => Promise.all(toRelease.map(async (s) => {
+      const results = suggestedResults(s)
+        .filter(({ param, value }) => edits[s.id]?.[param.id] !== undefined && edits[s.id][param.id] !== value)
+        .map(({ param }) => ({ parameterId: param.id, value: edits[s.id][param.id] }));
+      // A changed result goes through save and verify again before release.
+      if (results.length) {
+        await api.post(`/lab/samples/${s.id}/results`, { results });
+        await doAction(s, 'verify');
+      }
+      await doAction(s, 'release');
+    })));
   }
 
   // Lists every test on the order still revocable (released, within the
@@ -456,7 +482,7 @@ export default function Laboratory() {
                           </button>
                         )}
                         {s.status === 'VERIFIED' && (
-                          <button onClick={() => setConfirmRelease([s])} disabled={busy}>
+                          <button onClick={() => openRelease([s])} disabled={busy}>
                             {s.Report?.status === 'REVOKED' ? 'Release Again' : 'Release'}
                           </button>
                         )}
@@ -538,7 +564,7 @@ export default function Laboratory() {
                       className="release-btn"
                       disabled={busy}
                       title={`Release ${verifiedSamples.length} verified test${verifiedSamples.length === 1 ? '' : 's'}`}
-                      onClick={() => setConfirmRelease(verifiedSamples)}
+                      onClick={() => openRelease(verifiedSamples)}
                     >
                       Release{verifiedSamples.length > 1 ? ` (${verifiedSamples.length})` : ''}
                     </button>
@@ -566,7 +592,28 @@ export default function Laboratory() {
               once released, the patient/front office can view and print {confirmRelease.length === 1 ? 'it' : 'them'}. This can be undone later with Revoke if needed.
             </p>
             <ul style={{ fontSize: 13, color: '#334155', paddingLeft: 18, margin: '0 0 16px' }}>
-              {confirmRelease.map((s) => <li key={s.id}>{s.BillItem?.TestMaster?.testName}</li>)}
+              {confirmRelease.map((s) => (
+                <li key={s.id}>
+                  {s.BillItem?.TestMaster?.testName}
+                  {suggestedResults(s).map(({ param, value }) => (
+                    <div key={param.id} className="release-result">
+                      <span>{param.parameterName}</span>
+                      {/* Mandatory verification: a change needs another user's check, so it's made from Edit. */}
+                      {labAuto.requireVerification ? <strong>{value || '—'}</strong> : (
+                        <div className="rt-input">
+                          <SuggestionSelect
+                            className=""
+                            value={releaseValues[s.id]?.[param.id] ?? value}
+                            suggestions={param.suggestions}
+                            onChange={(v) => setReleaseValues((all) => ({ ...all, [s.id]: { ...all[s.id], [param.id]: v } }))}
+                            label={`${param.parameterName} result`}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </li>
+              ))}
             </ul>
             {error && <p className="error-text">{error}</p>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

@@ -199,6 +199,7 @@ async function getDemoValues(req, res) {
     const low = has(p.normalRangeLow) ? p.normalRangeLow : (textRange?.[1] ?? (has(high) ? '0' : null));
     const numeric = randomInRange(low, high);
     if (numeric != null) values[p.id] = numeric;
+    else if (p.suggestions?.length) [values[p.id]] = p.suggestions;
     else if (p.defaultResult) values[p.id] = p.defaultResult;
     else if (text && text.length <= 40 && !/\d/.test(text)) values[p.id] = text;
     else values[p.id] = '0'; // no range at all (Band Forms, Blasts...) - nil, as on a normal smear

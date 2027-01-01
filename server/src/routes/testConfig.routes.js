@@ -30,6 +30,7 @@ router.put('/parameters/:parameterId/ranges/:rangeId', testCtrl.updateNormalRang
 router.put('/parameters/:parameterId/ranges/:rangeId/text', testCtrl.updateNormalRange); // just its printed text
 router.put('/parameters/:parameterId/normal-range-text', testCtrl.setNormalRangeText); // printed reference range
 router.delete('/parameters/:parameterId/customization', testCtrl.resetParameterRanges); // back to Chief Admin's ranges
+router.put('/parameters/:parameterId/suggestions', testCtrl.setParameterSuggestions); // results to pick from at result entry
 router.put('/parameters/:parameterId/trend', testCtrl.setParameterTrend); // show this parameter's trend on reports
 
 router.get('/test-shortname', shortNameCtrl.listShortNames);
