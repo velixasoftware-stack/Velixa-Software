@@ -178,6 +178,9 @@ async function start() {
     'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceReportId" INTEGER REFERENCES outsource_report(id) ON DELETE SET NULL',
     'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceSentAt" TIMESTAMPTZ',
     'ALTER TABLE bill_item ADD COLUMN IF NOT EXISTS "outsourceSentBy" VARCHAR(255)',
+    'ALTER TABLE outsource_report ADD COLUMN IF NOT EXISTS "deletedAt" TIMESTAMPTZ',
+    'ALTER TABLE outsource_report ADD COLUMN IF NOT EXISTS "deletedBy" VARCHAR(255)',
+    'ALTER TABLE outsource_report ADD COLUMN IF NOT EXISTS "deletedTests" TEXT',
     'ALTER TABLE bill ADD COLUMN IF NOT EXISTS "outsourceMigrated" BOOLEAN NOT NULL DEFAULT false',
     // Orders sent out as a whole, before test-wise send-out: copied to their
     // tests once per order (outsourceMigrated), so later changes stay.

@@ -654,6 +654,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #60a5fa
 .send-out-test input { width: 15px; height: 15px; flex-shrink: 0; }
 .send-out-test .name { flex: 1; min-width: 0; }
 .send-out-test .note { font-size: 11.5px; color: #64748b; text-align: right; }
+.send-out-status { cursor: default; }
+.send-out-status .name .cell-sub { display: block; }
+.send-out-status .badge { white-space: nowrap; }
+.send-out-status button { padding: 3px 9px; font-size: 12px; margin: 0; }
+.send-out-status button.delete { background: #dc2626; color: #fff; }
+.test-card .cell-sub { white-space: normal; }
+.test-card .cell-sub .badge { display: inline-block; }
 .send-out-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .send-out-row select, .send-out-row input { flex: 1; min-width: 180px; }
 .send-out-report { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin-bottom: 6px; border: 1px solid #e2e8f0; border-radius: 8px; }

@@ -541,7 +541,7 @@ const REVOKE_WINDOW_DAYS = 5;
 
 function revokeBlockReason(sample, testName = 'This test') {
   if (sample.status !== 'RELEASED') return `${testName}: only a released report can be revoked`;
-  if (isSentOut(sample.BillItem)) return `${testName}: reported by an outside lab - replace its report from Orders > Send Out`;
+  if (isSentOut(sample.BillItem)) return `${testName}: reported by an outside lab - delete its report from Orders > Send Out`;
   const releasedAt = sample.Report?.releasedAt;
   if (releasedAt && Date.now() - new Date(releasedAt).getTime() > REVOKE_WINDOW_DAYS * 24 * 60 * 60 * 1000) {
     return `${testName}: can only be revoked within ${REVOKE_WINDOW_DAYS} days of release`;

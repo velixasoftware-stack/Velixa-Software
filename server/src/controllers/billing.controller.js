@@ -1058,10 +1058,11 @@ async function getBillAudit(req, res) {
     }
   }
   for (const r of bill.OutsourceReports || []) {
-    const covers = bill.BillItems.filter((i) => i.outsourceReportId === r.id).map((i) => itemName.get(i.id)).join(', ');
+    const covers = r.deletedAt ? r.deletedTests : bill.BillItems.filter((i) => i.outsourceReportId === r.id).map((i) => itemName.get(i.id)).join(', ');
     const detail = [r.OutsourceLab?.name, covers].filter(Boolean).join(' · ');
     add(r.uploadedAt, 'Outside lab report uploaded', r.uploadedBy, detail);
     add(r.printedAt, 'Outside lab report printed', r.printedBy, detail);
+    add(r.deletedAt, 'Outside lab report deleted', r.deletedBy, detail);
   }
   for (const r of bill.Refunds || []) add(r.createdAt, 'Refund', r.createdBy, `${money(r.amount)}${r.mode ? ` · ${r.mode}` : ''}${r.reason ? ` · ${r.reason}` : ''}`, r.billItemId ? itemName.get(r.billItemId) : null);
   for (const d of bill.DuePayments || []) add(d.createdAt, 'Due payment collected', d.createdBy, `${money(d.amount)}${d.mode ? ` · ${d.mode}` : ''}${d.reference ? ` · ref ${d.reference}` : ''}`);

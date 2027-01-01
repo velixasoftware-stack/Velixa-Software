@@ -38,5 +38,6 @@ router.post('/bills/:billId/share', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGE
 router.get('/outsource-labs', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), outsourceCtrl.listActiveLabs);
 router.put('/bills/:billId/outsource', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), outsourceCtrl.setBillLab);
 router.post('/bills/:billId/outsource/report', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), reportUpload.single('report'), outsourceCtrl.uploadReport);
+router.delete('/bills/:billId/outsource/reports/:reportId', requireRole(ROLES.FRONT_OFFICE, ROLES.MANAGER), outsourceCtrl.deleteReport);
 
 module.exports = router;

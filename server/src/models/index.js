@@ -939,6 +939,11 @@ const OutsourceReport = sequelize.define('OutsourceReport', {
   uploadedBy: { type: DataTypes.STRING },
   printedAt: { type: DataTypes.DATE },
   printedBy: { type: DataTypes.STRING },
+  // Deleted from Send Out (e.g. a wrong file): the file itself is gone and its
+  // tests await a report again; the row stays for the order's audit trail.
+  deletedAt: { type: DataTypes.DATE },
+  deletedBy: { type: DataTypes.STRING },
+  deletedTests: { type: DataTypes.TEXT }, // names of the tests it covered
   ...AUDIT_FIELDS,
 }, { tableName: 'outsource_report', indexes: [{ fields: ['billId'] }] });
 

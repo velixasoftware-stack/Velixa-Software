@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import api from '../api/client';
 import { patientLabel } from '../utils/format';
-import { OUTSOURCE_STATUS, openOutsourceReport } from '../utils/outsourceReport';
+import { OUTSOURCE_STATUS, openOutsourceReport, reportUploadStatus } from '../utils/outsourceReport';
 import { testStatusKey, testStatusLabel } from './TestStatus';
 
 /** Tick boxes for some of an order's tests, with Select all. */
@@ -52,7 +52,7 @@ export default function SendOutDialog({ bill, labs, reload, onClose }) {
   const reports = bill.outsource?.reports || [];
   // One report comes from one lab: ticking a test limits the rest to its lab.
   const reportLab = sent.find((t) => reportIds.includes(t.id))?.outsource.labId;
-  const replacing = sent.filter((t) => reportIds.includes(t.id) && t.outsource.reportId).length;
+  const awaited = sent.filter((t) => !t.outsource.reportId);
   const selectedSent = tests.some((t) => sendIds.includes(t.id) && t.outsource);
 
   // Runs one step, then refreshes the list (and with it this order).
@@ -82,7 +82,6 @@ export default function SendOutDialog({ bill, labs, reload, onClose }) {
   }
 
   function upload() {
-    if (replacing && !window.confirm(`${count(replacing)} already ${replacing === 1 ? 'has' : 'have'} a report. Replace it with this file?`)) return;
     const fd = new FormData();
     fd.append('itemIds', JSON.stringify(reportIds));
     fd.append('report', file);
@@ -90,6 +89,13 @@ export default function SendOutDialog({ bill, labs, reload, onClose }) {
       await api.post(`/billing/bills/${bill.id}/outsource/report`, fd);
       setReportIds([]); setFile(null); setFileKey((k) => k + 1);
     }, `Report uploaded for ${count(reportIds.length)}. Print it below to finish.`);
+  }
+
+  function removeReport(r) {
+    const printed = r.printedAt ? ' It has already been printed.' : '';
+    if (!window.confirm(`Delete the uploaded report for ${r.tests.join(', ')}?${printed} The file is removed for good and must be uploaded again.`)) return;
+    step(() => api.delete(`/billing/bills/${bill.id}/outsource/reports/${r.id}`),
+      `Report deleted. Upload the report again for ${r.tests.join(', ')}.`);
   }
 
   return (
@@ -131,27 +137,61 @@ export default function SendOutDialog({ bill, labs, reload, onClose }) {
           </>
         )}
 
+        {sent.length > 0 && (
+          <>
+            <h4>Report status - {sent.length - awaited.length} of {sent.length} uploaded</h4>
+            <div className="send-out-tests">
+              {sent.map((t) => {
+                const status = reportUploadStatus(t.outsource);
+                const report = reports.find((r) => r.id === t.outsource.reportId);
+                return (
+                  <div key={t.id} className="send-out-test send-out-status">
+                    <span className="name">
+                      {t.testName}
+                      <span className="cell-sub">
+                        {t.outsource.labName || 'Outside lab'}
+                        {report?.uploadedAt ? ` · ${new Date(report.uploadedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
+                      </span>
+                    </span>
+                    <span className={`badge ${status.badge}`}>{status.label}</span>
+                    {report && (
+                      <>
+                        <button type="button" className="secondary" disabled={busy} aria-label={`View report - ${t.testName}`} onClick={() => step(() => openOutsourceReport(bill.id, report.id, true), 'Report opened in a new tab.')}>View</button>
+                        <button type="button" className="secondary delete" disabled={busy} aria-label={`Delete report - ${t.testName}`} onClick={() => removeReport(report)}>Delete</button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
         <h4>2. Upload the lab&apos;s report</h4>
-        {sent.length ? (
+        {awaited.length ? (
           <>
             <p className="cell-sub">Tick the tests this report covers, then choose the file (PDF, JPG or PNG, up to 10 MB).</p>
             <TestChecklist
-              tests={sent} selected={reportIds} onChange={(ids) => {
+              tests={awaited} selected={reportIds} onChange={(ids) => {
                 // Select all with several labs: keep to one lab.
-                const lab = sent.find((t) => ids.includes(t.id))?.outsource.labId;
-                setReportIds(ids.filter((id) => sent.find((t) => t.id === id)?.outsource.labId === lab));
+                const lab = awaited.find((t) => ids.includes(t.id))?.outsource.labId;
+                setReportIds(ids.filter((id) => awaited.find((t) => t.id === id)?.outsource.labId === lab));
               }}
               disabledReason={(t) => (reportLab && t.outsource.labId !== reportLab ? `${t.outsource.labName || 'Other lab'} - separate report` : '')}
-              note={(t) => `${t.outsource.labName || 'Outside lab'} - ${t.outsource.reportId ? 'report uploaded' : 'report awaited'}`}
+              note={(t) => t.outsource.labName || 'Outside lab'}
             />
             <div className="send-out-row">
               <input key={fileKey} type="file" aria-label="Report file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFile(e.target.files[0] || null)} />
               <button type="button" onClick={upload} disabled={busy || !file || reportIds.length === 0}>
-                {replacing ? 'Replace' : 'Upload'}{reportIds.length ? ` for ${count(reportIds.length)}` : ''}
+                Upload{reportIds.length ? ` for ${count(reportIds.length)}` : ''}
               </button>
             </div>
           </>
-        ) : <p className="cell-sub">Send tests to a lab first.</p>}
+        ) : (
+          <p className="cell-sub">
+            {sent.length ? 'Every sent test has its report. To change one, delete it above and upload it again.' : 'Send tests to a lab first.'}
+          </p>
+        )}
 
         <h4>3. Print the report</h4>
         {reports.length ? reports.map((r) => (

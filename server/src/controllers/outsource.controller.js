@@ -3,7 +3,7 @@ const { Op } = require('sequelize');
 const {
   sequelize, Bill, BillItem, Client, OutsourceLab, OutsourceReport, Patient, Sample, Report, TestMaster,
 } = require('../models');
-const { saveUpload } = require('../utils/fileStore');
+const { saveUpload, deleteUpload } = require('../utils/fileStore');
 const { getCurrentActor } = require('../utils/auditContext');
 const { locationWhere } = require('../utils/location');
 const { buildOutsourcePdf, loadStoredFile, fileKind } = require('../utils/outsourcePdf');
@@ -227,6 +227,47 @@ async function uploadReport(req, res) {
   return res.json({ reportId: saved.id, status: reportStatus(saved), uploadedAt: saved.uploadedAt, count: items.length });
 }
 
+/** Where a sample stood before its outside lab report released it. */
+function statusBeforeReport(s) {
+  if (s.Report?.verifiedAt) return 'VERIFIED';
+  if (s.resultEnteredAt) return 'RESULT_ENTERED';
+  if (s.receivedAt) return 'RECEIVED';
+  return s.collectedAt ? 'COLLECTED' : 'PENDING_COLLECTION';
+}
+
+// DELETE /api/billing/bills/:billId/outsource/reports/:reportId
+// Deletes an uploaded report (e.g. a wrong file). Its tests stay with their
+// lab, awaiting a report, so the right one can be uploaded.
+async function deleteReport(req, res) {
+  if (!(await enabledClient(req, res))) return;
+  const bill = await findBill(req);
+  if (!bill) return res.status(404).json({ message: 'Order not found' });
+
+  const count = await sequelize.transaction(async (t) => {
+    const row = await OutsourceReport.findOne({
+      where: { id: Number(req.params.reportId) || 0, billId: bill.id, clientId: req.user.clientId, deletedAt: null },
+      transaction: t, lock: t.LOCK.UPDATE,
+    });
+    if (!row) return null;
+    const items = (await activeItems(bill.id, t)).filter((i) => i.outsourceReportId === row.id);
+    await BillItem.update({ outsourceReportId: null }, { where: { outsourceReportId: row.id, billId: bill.id }, transaction: t });
+    for (const { Sample: s } of items) {
+      if (s?.status !== 'RELEASED') continue;
+      await s.update({ status: statusBeforeReport(s) }, { transaction: t }); // eslint-disable-line no-await-in-loop
+      if (s.Report) {
+        await s.Report.update({ // eslint-disable-line no-await-in-loop
+          status: s.Report.verifiedAt ? 'VERIFIED' : 'PENDING', releasedAt: null, releasedByUserId: null, releasedBy: null,
+        }, { transaction: t });
+      }
+    }
+    await row.update({ deletedAt: new Date(), deletedBy: getCurrentActor(), deletedTests: items.map(nameOf).join(', ') }, { transaction: t });
+    await deleteUpload(row.path, t);
+    return items.length;
+  });
+  if (count === null) return res.status(404).json({ message: 'This report was already deleted or replaced - reopen the order' });
+  return res.json({ deleted: true, count });
+}
+
 /**
  * Sent-out details of some bills (each with BillItems > TestMaster loaded):
  * Map billId -> { status, labName, reports, awaiting, byItem } - no entry for
@@ -240,7 +281,7 @@ async function outsourceByBill(clientId, bills) {
   if (!sentBills.length) return out;
   const [labs, rows] = await Promise.all([
     OutsourceLab.findAll({ where: { clientId }, attributes: ['id', 'name'] }),
-    OutsourceReport.findAll({ where: { clientId, billId: sentBills.map((b) => b.id) }, order: [['id', 'ASC']] }),
+    OutsourceReport.findAll({ where: { clientId, billId: sentBills.map((b) => b.id), deletedAt: null }, order: [['id', 'ASC']] }),
   ]);
   const labName = new Map(labs.map((l) => [l.id, l.name]));
   const rowById = new Map(rows.map((r) => [r.id, r]));
@@ -250,7 +291,7 @@ async function outsourceByBill(clientId, bills) {
       const row = rowById.get(i.outsourceReportId);
       return [i.id, {
         labId: i.outsourceLabId, labName: labName.get(i.outsourceLabId) || null,
-        reportId: row?.id || null, status: row ? reportStatus(row) : 'SENT',
+        reportId: row?.id || null, status: row ? reportStatus(row) : 'SENT', uploadedAt: row?.uploadedAt || null,
       }];
     }));
     const details = [...byItem.values()];
@@ -285,20 +326,20 @@ async function outsourceInfo(bill) {
   };
 }
 
-// POST /api/report-view/bills/:billId/outsource/print  { reportId } - one
+// POST /api/report-view/bills/:billId/outsource/print  { reportId, view? } - one
 // uploaded report on its lab's letterhead as a PDF; the first print marks its
-// tests COMPLETED. reportId may be left out when the order has just one.
+// tests COMPLETED (view: true only shows it). reportId may be left out when the order has just one.
 async function printReport(req, res) {
   const client = await enabledClient(req, res);
   if (!client) return;
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ message: 'Order not found' });
-  const rows = await OutsourceReport.findAll({ where: { billId: bill.id, clientId: client.id }, order: [['id', 'ASC']] });
+  const rows = await OutsourceReport.findAll({ where: { billId: bill.id, clientId: client.id, deletedAt: null }, order: [['id', 'ASC']] });
   if (rows.length === 0) return res.status(400).json({ message: 'No report has been uploaded for this order yet' });
   const reportId = Number(req.body?.reportId) || null;
   if (!reportId && rows.length > 1) return res.status(400).json({ message: 'This order has more than one outside lab report - refresh the page and choose which to print' });
   const row = reportId ? rows.find((r) => r.id === reportId) : rows[0];
-  if (!row) return res.status(404).json({ message: 'This report was replaced - reopen the order and print the new one' });
+  if (!row) return res.status(404).json({ message: 'This report was deleted or replaced - reopen the order' });
 
   const lab = row.outsourceLabId ? await OutsourceLab.findByPk(row.outsourceLabId) : null;
   // The lab's own letterhead and space; without one, the client's own letterhead
@@ -322,7 +363,7 @@ async function printReport(req, res) {
   } catch (err) {
     return res.status(400).json({ message: `The uploaded report could not be read (${err.message}) - upload it again as a PDF or image` });
   }
-  if (!row.printedAt) await row.update({ printedAt: new Date(), printedBy: getCurrentActor() });
+  if (!row.printedAt && req.body?.view !== true) await row.update({ printedAt: new Date(), printedBy: getCurrentActor() });
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="report-${bill.billNo}.pdf"`);
@@ -330,5 +371,5 @@ async function printReport(req, res) {
 }
 
 module.exports = {
-  outsourceByBill, outsourceInfo, listLabs, listActiveLabs, createLab, updateLab, setBillLab, uploadReport, printReport,
+  outsourceByBill, outsourceInfo, listLabs, listActiveLabs, createLab, updateLab, setBillLab, uploadReport, deleteReport, printReport,
 };
