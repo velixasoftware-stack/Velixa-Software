@@ -7,7 +7,7 @@ const PART_OPTIONS = [
   { key: 'ownParameters', label: 'Own parameters (with their normal ranges)', hint: 'Parameters the client added for itself', defaultOn: true },
   { key: 'normalRanges', label: 'Normal range changes on Chief Admin parameters', hint: 'Its own age/gender ranges and printed range text', defaultOn: true },
   { key: 'labels', label: 'Parameter name / unit / method changes & result suggestions', hint: 'Its own labels and suggestions for Chief Admin parameters', defaultOn: true },
-  { key: 'testSettings', label: 'Specimens and short names', hint: 'Per test', defaultOn: true },
+  { key: 'testSettings', label: 'Specimens, short names and report sub headings', hint: 'Per test', defaultOn: true },
   { key: 'hiddenTrend', label: 'Removed parameters and AI trend settings', hint: 'Per test / parameter', defaultOn: true },
   { key: 'prices', label: 'Test prices and Active/Inactive', hint: 'Off by default - prices usually differ per client', defaultOn: false },
 ];

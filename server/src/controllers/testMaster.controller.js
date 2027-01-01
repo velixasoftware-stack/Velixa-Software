@@ -3,7 +3,7 @@ const { formulaError, formulaRefs } = require('../utils/formula');
 const XLSX = require('xlsx');
 const {
   sequelize, TestGroup, TestMaster, ParameterMaster, ParameterNormalRange, BillItem, Result,
-  ClientTestPrice, ClientTestShortName, ClientTestSpecimen, PayorTestPrice, ClientParameterTrend, ClientParameterSuggestion, ClientHiddenParameter, ClientParameterLabel,
+  ClientTestPrice, ClientTestShortName, ClientTestSpecimen, ClientTestSubHeading, PayorTestPrice, ClientParameterTrend, ClientParameterSuggestion, ClientHiddenParameter, ClientParameterLabel,
 } = require('../models');
 const { hiddenKey, hiddenParameterKeys } = require('../utils/hiddenParameters');
 const { sortParameters } = require('../utils/parameterOrder');
@@ -315,6 +315,10 @@ async function listTests(req, res) {
   const specimenByTestId = clientId
     ? new Map((await ClientTestSpecimen.findAll({ where: { clientId }, attributes: ['testId', 'sampleType'] })).map((r) => [r.testId, r.sampleType]))
     : null;
+  // This client's own sub headings per test, in report order.
+  const subHeadings = clientId
+    ? await ClientTestSubHeading.findAll({ where: { clientId }, attributes: ['id', 'testId', 'name', 'sequence'], order: [['sequence', 'ASC'], ['id', 'ASC']], raw: true })
+    : null;
   // Universal parameters this client removed from a test for itself only.
   const hidden = await hiddenParameterKeys(clientId);
 
@@ -339,6 +343,7 @@ async function listTests(req, res) {
       json.activeForClient = row ? isBillableForClient(row, t) : t.active !== false;
     }
     if (specimenByTestId) json.clientSampleType = specimenByTestId.get(t.id) || null;
+    if (subHeadings) json.subHeadings = subHeadings.filter((h) => h.testId === t.id);
     delete json.AssignedParameters;
     return json;
   });

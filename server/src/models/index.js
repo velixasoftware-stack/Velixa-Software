@@ -543,6 +543,19 @@ const ClientTestSpecimen = sequelize.define('ClientTestSpecimen', {
   indexes: [{ unique: true, fields: ['clientId', 'testId'] }],
 });
 
+// A client's own sub headings inside a test on its reports (e.g. "Differential
+// Count" in a CBC). sequence is on the same scale as ParameterMaster.sequence:
+// the heading prints just above the first parameter with that number or higher.
+const ClientTestSubHeading = sequelize.define('ClientTestSubHeading', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  name: { type: DataTypes.STRING(150), allowNull: false },
+  sequence: { type: DataTypes.INTEGER, allowNull: false },
+  ...AUDIT_FIELDS,
+}, {
+  tableName: 'client_test_sub_heading',
+  indexes: [{ fields: ['clientId', 'testId'] }],
+});
+
 // One row per parameter a client wants trended on its patient reports (the AI
 // Trend Report section). Keyed by parameter, not test - a parameter assigned to
 // several tests (e.g. Glucose) is trended wherever it appears. No row = no trend.
@@ -1212,6 +1225,10 @@ TestMaster.hasMany(ClientTestShortName, { foreignKey: 'testId' });
 ClientTestShortName.belongsTo(TestMaster, { foreignKey: 'testId' });
 Client.hasMany(ClientTestSpecimen, { foreignKey: 'clientId', onDelete: 'CASCADE' });
 ClientTestSpecimen.belongsTo(Client, { foreignKey: 'clientId' });
+Client.hasMany(ClientTestSubHeading, { foreignKey: { name: 'clientId', allowNull: false }, onDelete: 'CASCADE' });
+ClientTestSubHeading.belongsTo(Client, { foreignKey: 'clientId' });
+TestMaster.hasMany(ClientTestSubHeading, { foreignKey: { name: 'testId', allowNull: false }, onDelete: 'CASCADE' });
+ClientTestSubHeading.belongsTo(TestMaster, { foreignKey: 'testId' });
 TestMaster.hasMany(ClientTestSpecimen, { foreignKey: 'testId', onDelete: 'CASCADE' });
 ClientTestSpecimen.belongsTo(TestMaster, { foreignKey: 'testId' });
 
@@ -1442,6 +1459,7 @@ module.exports = {
   ClientParameterOverride,
   ClientTestShortName,
   ClientTestSpecimen,
+  ClientTestSubHeading,
   ClientParameterTrend,
   ClientParameterSuggestion,
   ClientHiddenParameter,

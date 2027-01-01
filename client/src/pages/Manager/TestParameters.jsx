@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import api from '../../api/client';
 import ParamOrder from '../../components/ParamOrder';
 import ParameterDetailsEditor from '../../components/ParameterDetailsEditor';
 import { SuggestionFields, filledSuggestions } from '../../components/ResultSuggestions';
+import SubHeadings, { headingsAbove } from '../../components/SubHeadings';
 import { Icon } from '../../components/Icons';
 import SpecimenEditor from '../../components/SpecimenEditor';
 import SearchSelect from '../../components/SearchSelect';
@@ -98,6 +99,7 @@ export default function TestParameters() {
   useEffect(() => { loadAll(); }, []);
 
   const selectedTest = tests.find((t) => t.id === selectedTestId);
+  const subHeadingsAbove = selectedTest ? headingsAbove(selectedTest) : new Map();
 
   const categories = useMemo(() => {
     const set = new Set(tests.map((t) => t.category).filter(Boolean));
@@ -389,11 +391,16 @@ It will no longer appear on result entry. Reports already released keep their va
                 </div>
                 <button type="button" onClick={openAddParameter}>+ Add Parameter</button>
               </div>
+              <SubHeadings test={selectedTest} onSaved={loadAll} />
               <table>
                 <thead><tr><th>Seq</th><th>Code</th><th>Parameter</th><th>Unit</th><th>Range Matrix</th><th>Source</th><th title="Show this parameter's trend on patient reports - applies on every test it's mapped to">Trend</th><th></th></tr></thead>
                 <tbody>
                   {(selectedTest.ParameterMasters || []).map((p) => (
-                    <tr key={p.id}>
+                    <Fragment key={p.id}>
+                    {(subHeadingsAbove.get(p.id) || []).map((name) => (
+                      <tr key={name} className="sub-heading-row"><td colSpan={8} title="Sub heading on the report - change it below">{name}</td></tr>
+                    ))}
+                    <tr>
                       <td><ParamOrder apiBase="/test-config" testId={selectedTest.id} param={p} onSaved={loadAll} /></td>
                       <td>{p.parameterCode || '—'}</td>
                       <td>
@@ -439,6 +446,7 @@ It will no longer appear on result entry. Reports already released keep their va
                         </div>
                       </td>
                     </tr>
+                    </Fragment>
                   ))}
                   {(selectedTest.ParameterMasters || []).length === 0 && <tr><td colSpan={8}>No parameters yet for this test.</td></tr>}
                 </tbody>

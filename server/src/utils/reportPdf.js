@@ -169,8 +169,13 @@ async function buildReportPdf(report) {
   const textHeight = (text, font, size, width) => { doc.font(font).fontSize(size); return doc.heightOfString(String(text || ''), { width }); };
   const ensureRoom = (h) => (noBreak ? false : ensure(h));
 
-  // One result row's height at table width w.
-  const rowHeight = (p, w) => {
+  // Sub headings (e.g. "Differential Count") printed just above a row.
+  const SUB_HEAD = 15;
+  const headsOf = (p) => p.subHeadings || [];
+  const headHeight = (name, w) => Math.max(SUB_HEAD, textHeight(name, 'Helvetica-Bold', 9, w - 10) + 5);
+  // One result row's height at table width w, with the sub headings above it.
+  const rowHeight = (p, w) => headsOf(p).reduce((sum, n) => sum + headHeight(n, w), 0) + resultHeight(p, w);
+  const resultHeight = (p, w) => {
     const cols = colsFor(w);
     const cells = [p.parameterName, String(p.value), rangeWithUnit(p)];
     const method = p.method && String(p.method).trim();
@@ -215,13 +220,18 @@ async function buildReportPdf(report) {
       const method = p.method && String(p.method).trim();
       const h = rowHeight(p, W);
       if (ensureRoom(h)) { testTitle(t.testName, true); tableHead(); }
+      for (const name of headsOf(p)) {
+        const hh = headHeight(name, W);
+        doc.fillColor(DARK).font('Helvetica-Bold').fontSize(9).text(name, SIDE + 5, y + 3, { width: W - 10, underline: true });
+        y += hh;
+      }
       cells.forEach((c, i) => {
         const abnormal = i === 1 && p.isAbnormal;
         doc.fillColor(abnormal ? '#b91c1c' : DARK).font(abnormal ? 'Helvetica-Bold' : 'Helvetica').fontSize(9)
           .text(c, cols[i].x + 5, y + 2.5, { width: cols[i].w - 8 });
         if (i === 0 && method) doc.fillColor('#64748b').font('Helvetica').fontSize(7).text(method, cols[0].x + 5, doc.y + 0.5, { width: cols[0].w - 8 });
       });
-      y += h;
+      y += resultHeight(p, W);
       doc.moveTo(SIDE, y).lineTo(SIDE + W, y).lineWidth(0.5).strokeColor(LINE).stroke();
     }
     const block = (label, body, color = DARK) => {

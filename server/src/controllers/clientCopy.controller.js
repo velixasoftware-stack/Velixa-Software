@@ -1,7 +1,7 @@
 const {
   sequelize, Client, TestMaster, ParameterMaster, ParameterNormalRange,
   ClientParameterOverride, ClientParameterLabel, ClientParameterTrend, ClientHiddenParameter, ClientParameterSuggestion,
-  ClientTestPrice, ClientTestShortName, ClientTestSpecimen,
+  ClientTestPrice, ClientTestShortName, ClientTestSpecimen, ClientTestSubHeading,
 } = require('../models');
 
 /**
@@ -15,7 +15,7 @@ const {
  *    Chief Admin (universal) parameter (ClientParameterOverride + its rows)
  *  - labels:        its own name / unit / method for a universal parameter, and
  *    the result suggestions it set for any parameter
- *  - testSettings:  its specimen and short name per test
+ *  - testSettings:  its specimen, short name and report sub headings per test
  *  - hiddenTrend:   universal parameters it removed from a test, and which
  *    parameters print the AI trend
  *  - prices:        its test price and Active/Inactive switch per test
@@ -50,6 +50,7 @@ async function collectSource(clientId) {
   const suggestions = await ClientParameterSuggestion.findAll({ where: { clientId } });
   const hidden = await ClientHiddenParameter.findAll({ where: { clientId } });
   const specimens = await ClientTestSpecimen.findAll({ where: { clientId } });
+  const subHeadings = await ClientTestSubHeading.findAll({ where: { clientId } });
   const shortNames = await ClientTestShortName.findAll({ where: { clientId } });
   const prices = await ClientTestPrice.findAll({ where: { clientId } });
 
@@ -66,7 +67,7 @@ async function collectSource(clientId) {
   const universalById = new Map(universal.map((p) => [p.id, p]));
 
   return {
-    client, ownParams, ownLinks, overrides, labels, trends, suggestions, hidden, specimens, shortNames, prices,
+    client, ownParams, ownLinks, overrides, labels, trends, suggestions, hidden, specimens, subHeadings, shortNames, prices,
     testsOfParam, universalById,
   };
 }
@@ -75,7 +76,7 @@ async function collectSource(clientId) {
 function summarise(src, testById) {
   const rows = new Map();
   const row = (tid) => {
-    if (!rows.has(tid)) rows.set(tid, { testId: tid, ownParameters: 0, normalRanges: 0, labels: 0, suggestions: 0, specimen: null, shortName: null, hidden: 0, trend: 0, price: null, createdBySource: false });
+    if (!rows.has(tid)) rows.set(tid, { testId: tid, ownParameters: 0, normalRanges: 0, labels: 0, suggestions: 0, subHeadings: 0, specimen: null, shortName: null, hidden: 0, trend: 0, price: null, createdBySource: false });
     return rows.get(tid);
   };
   const forParam = (pid, field) => { for (const tid of src.testsOfParam.get(pid) || []) row(tid)[field] += 1; };
@@ -86,6 +87,7 @@ function summarise(src, testById) {
   for (const s of src.suggestions) forParam(s.parameterId, 'suggestions');
   for (const t of src.trends) forParam(t.parameterId, 'trend');
   for (const h of src.hidden) row(h.testId).hidden += 1;
+  for (const h of src.subHeadings) row(h.testId).subHeadings += 1;
   for (const s of src.specimens) row(s.testId).specimen = s.sampleType;
   for (const s of src.shortNames) row(s.testId).shortName = s.shortName;
   for (const p of src.prices) row(p.testId).price = { price: p.price, active: p.active };
@@ -158,7 +160,7 @@ async function runCopy(req, res) {
   // A parameter is in scope when any test it belongs to is ticked.
   const inScope = (pid) => [...(src.testsOfParam.get(pid) || [])].some((tid) => testIds.has(tid));
 
-  const done = { ownParameters: 0, rangeRows: 0, normalRanges: 0, labels: 0, suggestions: 0, specimens: 0, shortNames: 0, hidden: 0, trend: 0, prices: 0 };
+  const done = { ownParameters: 0, rangeRows: 0, normalRanges: 0, labels: 0, suggestions: 0, subHeadings: 0, specimens: 0, shortNames: 0, hidden: 0, trend: 0, prices: 0 };
   const skipped = { ownParameters: 0, normalRanges: 0, labels: 0, specimens: 0, shortNames: 0, prices: 0 };
 
   await sequelize.transaction(async (transaction) => {
@@ -255,6 +257,10 @@ async function runCopy(req, res) {
     }
 
     if (parts.has('testSettings')) {
+      for (const h of src.subHeadings) {
+        // eslint-disable-next-line no-await-in-loop
+        if (testIds.has(h.testId)) await upsert(ClientTestSubHeading, { testId: h.testId, name: h.name }, { sequence: h.sequence }, 'subHeadings');
+      }
       for (const s of src.specimens) {
         // eslint-disable-next-line no-await-in-loop
         if (testIds.has(s.testId)) await upsert(ClientTestSpecimen, { testId: s.testId }, { sampleType: s.sampleType }, 'specimens', 'specimens');

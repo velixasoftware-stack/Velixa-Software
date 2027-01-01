@@ -230,21 +230,28 @@ function addTestUnits(units, t, testIdx, trendRows = []) {
   const numericParams = t.parameters.filter((p) => !p.isInterpretation && hasValue(p));
   const interpretationParams = t.parameters.filter((p) => p.isInterpretation && hasValue(p));
   units.push({ key: `t${testIdx}`, kind: 'title', testIdx, title: t.testName });
-  numericParams.forEach((p) => units.push({
-    key: `t${testIdx}-r-${p.parameterName}`, kind: 'row', testIdx,
-    node: (
-      <tr>
-        <td>
-          {p.parameterName}
-          {/* Method in small text under the parameter name. */}
-          {p.method && p.method.trim() && <div className="report-param-method">{p.method.trim()}</div>}
-        </td>
-        <td style={p.isAbnormal ? { color: '#b91c1c', fontWeight: 700 } : undefined}>{p.value}</td>
-        {/* The printed Normal Range text when set (may be several lines), else low - high - with the unit after it. */}
-        <td className="report-ref-range">{rangeWithUnit(p)}</td>
-      </tr>
-    ),
-  }));
+  numericParams.forEach((p) => {
+    // This lab's sub headings (e.g. "Differential Count") just above the row, never left at a page foot without it.
+    (p.subHeadings || []).forEach((name) => units.push({
+      key: `t${testIdx}-h-${name}`, kind: 'row', testIdx, keepWithNext: true,
+      node: <tr className="report-sub-heading"><td colSpan={3}>{name}</td></tr>,
+    }));
+    units.push({
+      key: `t${testIdx}-r-${p.parameterName}`, kind: 'row', testIdx,
+      node: (
+        <tr>
+          <td>
+            {p.parameterName}
+            {/* Method in small text under the parameter name. */}
+            {p.method && p.method.trim() && <div className="report-param-method">{p.method.trim()}</div>}
+          </td>
+          <td style={p.isAbnormal ? { color: '#b91c1c', fontWeight: 700 } : undefined}>{p.value}</td>
+          {/* The printed Normal Range text when set (may be several lines), else low - high - with the unit after it. */}
+          <td className="report-ref-range">{rangeWithUnit(p)}</td>
+        </tr>
+      ),
+    });
+  });
   interpretationParams.forEach((p) => units.push({
     key: `t${testIdx}-i-${p.parameterName}`, kind: 'block', testIdx,
     node: (
@@ -416,7 +423,10 @@ function paginate(units, h) {
       // group's signature, the disclaimer - e.g. a one-row test at a group's
       // end) move with it, so the title must have room for them too - else
       // the title is left alone at the page foot and its rows go over.
-      for (let j = i + 2; units[j]?.keepWithPrevious; j += 1) need += h.units[units[j].key] || 0;
+      let k = i + 2;
+      // Sub headings above the first row: the row itself must fit too.
+      for (; units[k - 1]?.keepWithNext && units[k]?.testIdx === title.testIdx; k += 1) need += h.units[units[k].key] || 0;
+      for (let j = k; units[j]?.keepWithPrevious; j += 1) need += h.units[units[j].key] || 0;
     }
     return need;
   };

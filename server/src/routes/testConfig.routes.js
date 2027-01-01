@@ -5,6 +5,7 @@ const { requireRole } = require('../middleware/role.middleware');
 const { requireActiveSubscription } = require('../middleware/subscription.middleware');
 const { ROLES } = require('../utils/roles');
 const testCtrl = require('../controllers/testMaster.controller');
+const subHeadingCtrl = require('../controllers/subHeading.controller');
 const shortNameCtrl = require('../controllers/clientTestShortName.controller');
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -17,6 +18,10 @@ router.use(authenticate, requireActiveSubscription, requireRole(ROLES.MANAGER, R
 router.get('/tests', testCtrl.listTests);
 router.get('/parameters/search', testCtrl.searchParameters); // assign-an-existing-parameter search (name or code)
 router.put('/tests/:testId/specimen', testCtrl.setClientSpecimen); // this client's own specimen (not Chief Admin's)
+// This client's own sub headings inside a test on its reports.
+router.post('/tests/:testId/sub-headings', subHeadingCtrl.addSubHeading);
+router.put('/tests/:testId/sub-headings/:headingId', subHeadingCtrl.updateSubHeading);
+router.delete('/tests/:testId/sub-headings/:headingId', subHeadingCtrl.deleteSubHeading);
 router.post('/tests/:testId/parameters', testCtrl.addParameter);
 router.post('/tests/:testId/parameters/:parameterId/assign', testCtrl.assignParameter);
 router.put('/tests/:testId/parameter-order', testCtrl.reorderParameters);

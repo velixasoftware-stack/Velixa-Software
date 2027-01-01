@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const {
   sequelize, Sample, BillItem, TestMaster, ParameterMaster, Result, Report, Bill, Patient, Client,
-  ReferralDoctor, Payor, ClientUser, ClientParameterTrend, ClientTestSpecimen, LabAuditLog,
+  ReferralDoctor, Payor, ClientUser, ClientParameterTrend, ClientTestSpecimen, ClientTestSubHeading, LabAuditLog,
 } = require('../models');
 const { locationWhere } = require('../utils/location');
 const { buildParameterInsight } = require('../utils/trendInsights');
@@ -20,7 +20,7 @@ const textGender = (gender, opts) => (opts.useGender ? gender : null);
 const { sendEmail, sendWhatsApp } = require('../utils/notify');
 const { queueReportReadyIfComplete } = require('../utils/clientNotify');
 const { buildReportPdf } = require('../utils/reportPdf');
-const { sortParameters, sortResultsByParameter } = require('../utils/parameterOrder');
+const { sortParameters, sortResultsByParameter, headingsByParameter } = require('../utils/parameterOrder');
 const { getCurrentActor } = require('../utils/auditContext');
 const { outsourceInfo } = require('./outsource.controller');
 const { fastingPostLunchConflict } = require('../utils/testType');
@@ -646,6 +646,10 @@ async function buildBillReport(bill) {
     where: { clientId: bill.clientId, testId: [...new Set(releasedSamples.map((s) => s.BillItem.TestMaster.id))] },
     attributes: ['testId', 'sampleType'],
   })).map((r) => [r.testId, r.sampleType]));
+  // This client's own sub headings inside those tests (e.g. "Differential Count" in a CBC).
+  const subHeadings = await ClientTestSubHeading.findAll({
+    where: { clientId, testId: [...new Set(releasedSamples.map((s) => s.BillItem.TestMaster.id))] }, raw: true,
+  });
 
   const age = bill.Patient?.age;
   const gender = bill.Patient?.gender;
@@ -665,7 +669,13 @@ async function buildBillReport(bill) {
   };
   const doctor = signatureFor(releasedSamples);
 
-  const testJson = (s) => ({
+  // Above which printed row each of the test's sub headings goes (free-text blocks print below the table).
+  const headingsFor = (s) => headingsByParameter(
+    sortResultsByParameter(s.Results.filter((r) => hasValue(r) && !r.ParameterMaster.isInterpretation)).map((r) => r.ParameterMaster),
+    subHeadings.filter((h) => h.testId === s.BillItem.TestMaster.id),
+  );
+
+  const testJson = (s, headings = headingsFor(s)) => ({
     testName: s.BillItem.TestMaster.testName,
     testCode: s.BillItem.TestMaster.testCode,
     // This client's own specimen if it set one, else Chief Admin's - printed in bold under the test's results.
@@ -686,6 +696,7 @@ async function buildBillReport(bill) {
       return {
         parameterCode: r.ParameterMaster.parameterCode,
         parameterName: r.ParameterMaster.parameterName,
+        subHeadings: headings.get(r.ParameterMaster.id) || [], // printed just above this row
         value: r.value,
         unit: r.ParameterMaster.unit,
         method: r.ParameterMaster.method || null, // testing method (this clinic's own label if set), printed under the parameter name
@@ -703,7 +714,7 @@ async function buildBillReport(bill) {
   // groupReportSamples for the order.
   const groups = groupReportSamples(releasedSamples).map((g) => ({
     name: g.name,
-    tests: g.samples.map(testJson),
+    tests: g.samples.map((s) => testJson(s)),
     doctor: signatureFor(g.samples),
   }));
 
